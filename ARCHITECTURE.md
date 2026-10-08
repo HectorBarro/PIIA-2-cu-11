@@ -1,15 +1,29 @@
-# Arquitectura
+# Sistema de procesamiento documental mediante IA
 
-> Completa este documento con la arquitectura del proyecto y su flujo de datos.
+## Qué es
+[PENDIENTE]
 
-## Componentes
+## Motivación
+[PENDIENTE]
 
-Describe aquí los módulos principales y sus responsabilidades.
+## Alcance
+[PENDIENTE]
 
-## Flujo de datos
+## Equipo
+alejandro.barros0@rai.usc.es
+hector.barro@rai.usc.es
+rodrigo.boquete@rai.usc.es
 
-Documenta aquí cómo se obtienen, procesan y utilizan los datos.
+## Estructura
+- [ARCHITECTURE.md](ARCHITECTURE.md): arquitectura de la solución.
+- `decisions/`: ADRs con las decisiones de implementación.- `specs/`: especificación funcional de cada pieza.
+- `src/`: pipeline de entrenamiento y servicio de predicción
 
 ## Diagrama
 
-Añade aquí un diagrama de arquitectura cuando estén definidos los componentes.
+## Componentes
+- **Modelo servido**: la versión de producción, cargada desde MLflow.
+- **Pipeline de entrenamiento**: reentrena el modelo con datos recientes y registra cada versión con sus métricas.
+
+## Flujo entre componentes
+
