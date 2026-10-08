@@ -54,8 +54,36 @@ El problema que resuelve es el trabajo manual y repetitivo con documentación em
 
 ```
 .
-├── README.md        # Visión general del proyecto (este documento)
-└── ...              # [PENDIENTE: specs y resto de carpetas y ficheros]
+├── README.md                   # Orientación general: qué es el proyecto, motivación y alcance
+├── AGENTS.md                   # Instrucciones persistentes e índice operativo para el asistente
+├── ARCHITECTURE.md             # Diagrama, componentes y flujo de datos del sistema
+│
+├── .vscode/
+│   └── mcp.json               # Configuración de servidores MCP y herramientas
+│
+├── .agents/
+│   └── skills/
+│       ├── SKILL.md           # Procedimientos y conocimientos cargados bajo demanda
+│       └── <scripts/assets>   # Recursos auxiliares del entorno
+│
+├── .github/                    # Configuración de GitHub
+├── agents/                     # Subagentes especializados
+├── prompts/                    # Prompts y comandos reutilizables
+│
+├── decisions/                  # Registros de decisiones de arquitectura (ADRs)
+├── specs/                     # Especificaciones de tareas y funcionalidades
+├── docs/                      # Documentación complementaria
+│
+├── data/
+│   ├── raw/                   # Datos originales
+│   └── processed/              # Datos procesados / preparados
+│
+├── Notebooks/                 # Jupyter Notebooks de análisis y experimentación
+├── src/                       # Código fuente principal, modular y reutilizable
+├── script/                    # Scripts auxiliares y tareas puntuales
+├── output/                    # Resultados generados por el proyecto
+├── mails/                     # Correos y comunicaciones relevantes
+└── tests/                     # Tests automatizados y datos sintéticos (fixtures)
 ```
 
 [PENDIENTE: describir qué contiene cada carpeta y fichero, incluida la ubicación y el contenido de las specs, cuando el repositorio esté creado.]
