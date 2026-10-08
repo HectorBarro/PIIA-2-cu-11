@@ -1,15 +1,11 @@
-# Instrucciones para agentes
+# AGENTS.md
 
-Este archivo es el índice operativo del proyecto. Consulta la documentación relevante antes de realizar cambios:
+## Antes de actuar
+- Lee `README.md` para el contexto del proyecto.
+- Los ADRs aplicables viven en `decisions/`. Fíltralos por su frontmatter antes de abrir el cuerpo.
 
-- `README.md`: propósito, motivación y alcance.
-- `ARCHITECTURE.md`: componentes y flujo de datos.
-- `specs/`: requisitos y especificaciones de funcionalidades.
-- `decisions/`: decisiones de arquitectura (ADRs).
-- `.agents/skills/`: procedimientos y conocimientos especializados.
+## Reglas verificables
+- Valida siempre con validación cruzada 5-fold. No reportes una métrica sin ella.
 
-## Criterios de trabajo
-
-- Mantén los cambios enfocados en la tarea solicitada.
-- Sigue las convenciones y la estructura ya existentes en cada área.
-- Ejecuta las pruebas pertinentes y documenta cualquier limitación de validación.
+## No modificar sin consultar
+- `decisions/` (ADRs existentes)
