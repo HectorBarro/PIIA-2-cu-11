@@ -1,1 +1,1 @@
-apuntes de clase>name entite recognition>clustering de las etiquetas>bbdd de datos
+apuntes de clase > name entite recognition > clustering de las etiquetas > bbdd de datos
