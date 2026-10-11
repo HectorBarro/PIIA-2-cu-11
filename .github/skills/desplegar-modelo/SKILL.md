@@ -5,7 +5,6 @@ registro, validación en staging, promoción y rollback.
 Úsalo cuando un modelo validado pase a servir tráfico.
 --
 
-
 # Desplegar modelo a producción
 
 ## Cuándo usar este skill
@@ -13,11 +12,8 @@ Cuando un modelo ha pasado la evaluación offline y toca
 ponerlo a servir tráfico real. No sirve para reentrenar.
 
 ## Antes de empezar
-Para si falla alguna de estas tres:
-- El modelo está registrado en MLflow con sus métricas.
-- Su F1 en el set de test supera al del modelo en
-producción. Si no, dilo y no sigas.
-- `evaluar-sesgo` pasó sobre esta versión y ningún grupo
+Para si falla alguna de estas tres:- El modelo está registrado en MLflow con sus métricas.- Su F1 en el set de test supera al del modelo en
+producción. Si no, dilo y no sigas.- `evaluar-sesgo` pasó sobre esta versión y ningún grupo
 de `docs/grupos-protegidos.md` baja de su umbral.
 
 ## Procedimiento

@@ -42,15 +42,15 @@ No todas las instrucciones tienen que estar activas todo el tiempo:
 | Elemento | Cuándo se usa | Dónde está en este proyecto |
 |---|---|---|
 | Prompt puntual | Para una pregunta o tarea de una sola vez | En el chat. |
-| Prompt reutilizable | Para repetir una petición o plantilla de trabajo | En `prompts/` (por ahora no hay prompts guardados). |
-| Skill | Para un procedimiento o conocimiento que solo hace falta en una clase de tarea | En `.agents/skills/`. |
-| Agente o subagente | Para delegar una subtarea concreta a un asistente con instrucciones y herramientas propias | En `agents/`. |
+| Prompt reutilizable | Para repetir una petición o plantilla de trabajo | En `.github/prompts/`. |
+| Skill | Para un procedimiento o conocimiento que solo hace falta en una clase de tarea | En `.github/skills/`. |
+| Agente o subagente | Para delegar una subtarea concreta a un asistente con instrucciones y herramientas propias | En `.github/agents/`. |
 
-Un *skill* se activa cuando la tarea coincide con su propósito; no es una regla que deba cargar todas las conversaciones. Su descripción dice cuándo usarlo y su contenido explica el procedimiento, las comprobaciones y, si los hay, los recursos auxiliares. El skill de ejemplo del repositorio está en [`.agents/skills/desplegar-modelo.md`](.agents/skills/desplegar-modelo.md). Al crear o actualizar uno, deja claro cuándo aplica, qué debe cumplirse antes de empezar, los pasos, cómo comprobar el resultado y qué hacer si algo falla.
+Un *skill* se activa cuando la tarea coincide con su propósito; no es una regla que deba cargar todas las conversaciones. Su descripción dice cuándo usarlo y su contenido explica el procedimiento, las comprobaciones y, si los hay, los recursos auxiliares. El skill de ejemplo del repositorio está en [`.github/skills/desplegar-modelo/SKILL.md`](../.github/skills/desplegar-modelo/SKILL.md). Al crear o actualizar uno, deja claro cuándo aplica, qué debe cumplirse antes de empezar, los pasos, cómo comprobar el resultado y qué hacer si algo falla.
 
-Un agente especializado es útil cuando una subtarea necesita explorar muchos ficheros o producir mucho ruido, pero la conversación principal solo necesita un resultado breve. Dale un encargo acotado: qué buscar, en qué zona y qué formato debe devolver. Por ejemplo, [agents/explorador-repo.md](agents/explorador-repo.md) busca una pieza del código y devuelve su ubicación y contexto mínimo; está limitado a lectura y no debe proponer cambios. No hace falta delegar búsquedas simples ni tareas que dependen de todo el hilo de conversación.
+Un agente especializado es útil cuando una subtarea necesita explorar muchos ficheros o producir mucho ruido, pero la conversación principal solo necesita un resultado breve. Dale un encargo acotado: qué buscar, en qué zona y qué formato debe devolver. Por ejemplo, [`.github/agents/explorador-repo.agent.md`](../.github/agents/explorador-repo.agent.md) busca una pieza del código y devuelve su ubicación y contexto mínimo; está limitado a lectura y no debe proponer cambios. No hace falta delegar búsquedas simples ni tareas que dependen de todo el hilo de conversación.
 
-Las herramientas guardan estos conceptos en rutas distintas. Este repositorio usa `AGENTS.md` para instrucciones y `.agents/skills/` para skills, ubicaciones pensadas para ser reutilizables entre herramientas; una herramienta concreta puede requerir configuración adicional para reconocer agentes o prompts.
+Las herramientas guardan estos conceptos en rutas distintas. Este repositorio usa `AGENTS.md` para instrucciones, `.github/agents/` para agentes, `.github/prompts/` para prompts y `.github/skills/` para skills. Una herramienta concreta puede requerir configuración adicional para reconocer alguna de estas personalizaciones.
 
 ### MCP: conectar herramientas y servicios externos
 

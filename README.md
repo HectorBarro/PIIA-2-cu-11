@@ -61,14 +61,15 @@ El problema que resuelve es el trabajo manual y repetitivo con documentación em
 ├── .vscode/
 │   └── mcp.json               # Configuración de servidores MCP y herramientas
 │
-├── .agents/
-│   └── skills/
-│       └── desplegar-modelo.md # Procedimiento cargado bajo demanda
-│
-├── .github/                    # Configuración de GitHub
-├── agents/
-│   └── explorador-repo.md      # Agente especializado de solo lectura
-├── prompts/                    # Prompts y comandos reutilizables
+├── .github/
+│   ├── copilot-instructions.md # Instrucciones específicas para GitHub Copilot
+│   ├── agents/                # Agentes especializados y delegables
+│   │   └── explorador-repo.agent.md
+│   ├── prompts/               # Prompts y comandos reutilizables
+│   │   └── revisar-especificacion.prompt.md
+│   └── skills/                # Procedimientos reutilizables cargados bajo demanda
+│       └── desplegar-modelo/
+│           └── SKILL.md
 │
 ├── decisions/                  # Registros de decisiones de arquitectura (ADRs)
 ├── specs/                     # Especificaciones de tareas y funcionalidades
@@ -87,6 +88,15 @@ El problema que resuelve es el trabajo manual y repetitivo con documentación em
 ```
 
 [PENDIENTE: describir qué contiene cada carpeta y fichero, incluida la ubicación y el contenido de las specs, cuando el repositorio esté creado.]
+
+### Asistentes de IA
+
+- `AGENTS.md`: instrucciones persistentes para el trabajo en todo el repositorio.
+- `.github/copilot-instructions.md`: instrucciones específicas para GitHub Copilot.
+- `.github/agents/`: agentes especializados que pueden encargarse de subtareas concretas.
+- `.github/prompts/`: prompts reutilizables para tareas iniciadas explícitamente.
+- `.github/skills/`: procedimientos con instrucciones y recursos propios, cargados bajo demanda.
+- `.vscode/mcp.json`: configuración de servidores MCP y herramientas externas.
 
 
 
