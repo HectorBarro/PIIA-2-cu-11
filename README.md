@@ -66,7 +66,7 @@ El dataset fue sacado de Kaggle : https://www.kaggle.com/datasets/devp1866/noisy
 
 - Python
 - Streamlit para la interfaz
-- API de Groq para el modelo multimodal [PENDIENTE: modelo concreto]
+- API de Groq para el modelo multimodal. Candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. [PENDIENTE: comprobar que funciona con nuestros documentos. Es un modelo en *preview* en Groq y puede retirarse sin aviso.]
 - Ruff como linter y formateador
 
 ## Estructura del repositorio
