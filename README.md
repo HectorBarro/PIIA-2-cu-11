@@ -71,11 +71,10 @@ El dataset fue sacado de Kaggle : https://www.kaggle.com/datasets/devp1866/noisy
 
 ## Estructura del repositorio
 
-[PENDIENTE: la estructura se va a reorganizar.]
-
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): componentes del sistema y flujo de datos.
 - [`AGENTS.md`](AGENTS.md): instrucciones para los asistentes de IA.
-- `decisions/`: decisiones de diseño ya tomadas (ADRs).
+- `.claude/skills/` y `.claude/agents/`: skills y subagentes, que leen tanto Copilot como Claude Code. `.vscode/mcp.json`: servidores MCP.
+- [`decisions/`](decisions/): decisiones de diseño ya tomadas (ADRs).
 - `specs/`: encargos de trabajo pendientes, con sus criterios de aceptación.
 - `docs/`: caso de uso, planificación, actas de reuniones y guías de trabajo con IA.
 - `data/raw/`: dataset original. `data/processed/`: datos preparados.
