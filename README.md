@@ -3,111 +3,85 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado:** en fase inicial. Aún no existe código; este README define el proyecto antes de implementarlo.
+> **Estado:** en fase inicial. Aún no existe código.
 
 ## Qué es
 
-Este proyecto implementa un sistema de procesamiento documental basado en modelos de inteligencia artificial multimodales, presentado a través de una interfaz web interactiva. Estos modelos pueden adaptarse a nuevos documentos, formatos y problemas sin un fine-tuning específico, lo que permite construir sistemas de hiperautomatización del tratamiento de documentos.
+Una herramienta web en Streamlit que procesa imágenes de documentos médicos con un modelo de IA multimodal, sin entrenarlo para esta tarea. Resuelve dos casos de uso sobre los mismos documentos:
 
-El problema que resuelve es el trabajo manual y repetitivo con documentación empresarial (identificar información relevante, clasificar documentos, comprobar requisitos, etc.). La interfaz web demuestra cómo estos enfoques pueden aumentar la eficiencia de una empresa.
+- **Clasificación documental:** identificar si el documento es una factura médica o un informe de alta hospitalaria.
+- **Detección de entidades:** extraer sus datos (hospital, paciente, diagnóstico, procedimientos, medicación, importes…) a un JSON estructurado.
+
+La persona usuaria carga un documento, ve el resultado, puede corregirlo y lo exporta.
 
 ## Motivación
 
-[PENDIENTE: por qué habéis elegido este proyecto y qué queréis conseguir al terminarlo.]
+Las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir los datos de sus documentos. Es una tarea lenta, cara y propensa a errores. Los modelos multimodales actuales prometen automatizarla sin entrenar un modelo para cada tipo de documento. Este proyecto quiere comprobar hasta dónde llega esa promesa: medir la precisión de un modelo de propósito general al clasificar y extraer datos de documentos con ruido realista, y demostrar en una herramienta interactiva, con una persona que valida los resultados, cuánto trabajo puede ahorrar.
 
 ## Alcance
 
 ### Dentro del proyecto
 
-- Una interfaz web interactiva para demostrar las capacidades del sistema.
-- Casos de uso de procesamiento documental. El enunciado propone, a modo de ejemplo:
-  - Generales: detección de entidades específicas, clasificación documental.
-  - Específicos: validación de requisitos regulatorios, generación de documentación de propósito específico, detección de fraude.
-- [PENDIENTE: lista cerrada de los casos de uso que se implementarán.]
+- Ingesta de las imágenes JPEG del dataset.
+- Clasificación documental y extracción de entidades a JSON estructurado mediante un modelo multimodal servido por la API de Groq.
+- Interfaz en Streamlit: carga e inspección de la imagen, ejecución del procesamiento y visualización de los resultados.
+- Preguntas en lenguaje natural sobre el documento cargado (Visual QA).
+- Edición y validación humana de las entidades extraídas.
+- Exportación de los resultados a Excel, CSV y JSON.
+- Control de errores: respuestas JSON malformadas, campos ausentes y fallos de conexión.
+- Evaluación de la precisión en clasificación y extracción, y de los tiempos de respuesta de la API.
 
 ### Fuera del proyecto
 
-- [PENDIENTE: qué queda explícitamente excluido.]
+- Entrenar o ajustar (fine-tuning) modelos propios.
+- De momento, las ampliaciones de la planificación. Se abordarán, todas o en parte, solo si el alcance anterior se termina a tiempo:
+  - Detección de anomalías y reglas de negocio sobre los datos extraídos.
+  - Indicador de evidencia: el fragmento de texto literal en el que se basa cada dato.
+  - Inferencia local con vLLM y un modelo abierto, en lugar de la API online.
+  - Resaltado en la imagen (bounding boxes) de dónde está cada dato.
 
 ## Equipo
 
 | Nombre | Rol | Contacto |
 |---|---|---|
-| Héctor Barro | [PENDIENTE] | [PENDIENTE] |
-| Alejandro Barros | [PENDIENTE] | [PENDIENTE] |
-| Rodrigo Boquete | [PENDIENTE] | [PENDIENTE] |
+| Héctor Barro | Estudiante | hector.barro@rai.usc.es |
+| Alejandro Barros | Estudiante | alejandro.barros0@rai.usc.es |
+| Rodrigo Boquete | Estudiante | rodrigo.boquete@rai.usc.es |
 
-**Tutor profesional (SDG Group):** Adriano Pezzi Fernández
-**Tutor académico (USC):** [PENDIENTE]
+**Tutor profesional (SDG Group):** Adriano Pezzi Fernández · adrianoluis.pezzi@sdggroup.com
+**Tutor académico (USC):** Ismael Rodríguez Fernández · ismael.rodriguez@usc.es
 
-## Datos y modelos
+## Datos
 
-- **Datos:** conjuntos de documentos obtenidos de plataformas públicas como Hugging Face y Kaggle. [PENDIENTE: datasets concretos y licencias.]
-- **Modelos:** modelos obtenidos de Hugging Face. [PENDIENTE: modelos concretos.]
+1000 imágenes JPEG de documentos médicos en inglés, con ruido añadido (marcas de agua, brillos, sombras), cada una con su JSON de referencia:
+
+| Tipo | Imágenes | Carpeta | Verdad de referencia |
+|---|---|---|---|
+| Factura médica (`bill`) | 500 | `data/raw/Data/bills/` | `data/raw/Data/medical_bills_ground_truth.csv` |
+| Informe de alta (`discharge_summary`) | 500 | `data/raw/Data/discharge_summaries/` | `data/raw/Data/discharge_summaries_ground_truth.csv` |
+
+El dataset fue sacado de Kaggle : https://www.kaggle.com/datasets/devp1866/noisy-medical-document-images-ocr?resource=download 
 
 ## Tecnologías
 
 - Python
-- Interfaz web: [PENDIENTE: framework]
+- Streamlit para la interfaz
+- API de Groq para el modelo multimodal [PENDIENTE: modelo concreto]
+- Ruff como linter y formateador
 
 ## Estructura del repositorio
 
-```
-.
-├── README.md                   # Orientación general: qué es el proyecto, motivación y alcance
-├── AGENTS.md                   # Instrucciones persistentes e índice operativo para el asistente
-├── ARCHITECTURE.md             # Diagrama, componentes y flujo de datos del sistema
-│
-├── .vscode/
-│   └── mcp.json               # Configuración de servidores MCP y herramientas
-│
-├── .github/
-│   ├── copilot-instructions.md # Instrucciones específicas para GitHub Copilot
-│   ├── agents/                # Agentes especializados y delegables
-│   │   └── explorador-repo.agent.md
-│   ├── prompts/               # Prompts y comandos reutilizables
-│   │   └── revisar-especificacion.prompt.md
-│   └── skills/                # Procedimientos reutilizables cargados bajo demanda
-│       └── desplegar-modelo/
-│           └── SKILL.md
-│
-├── decisions/                  # Registros de decisiones de arquitectura (ADRs)
-├── specs/                     # Especificaciones de tareas y funcionalidades
-├── docs/                      # Documentación complementaria
-│
-├── data/
-│   ├── raw/                   # Datos originales
-│   └── processed/              # Datos procesados / preparados
-│
-├── Notebooks/                 # Jupyter Notebooks de análisis y experimentación
-├── src/                       # Código fuente principal, modular y reutilizable
-├── script/                    # Scripts auxiliares y tareas puntuales
-├── output/                    # Resultados generados por el proyecto
-├── mails/                     # Correos y comunicaciones relevantes
-└── tests/                     # Tests automatizados y datos sintéticos (fixtures)
-```
+[PENDIENTE: la estructura se va a reorganizar.]
 
-[PENDIENTE: describir qué contiene cada carpeta y fichero, incluida la ubicación y el contenido de las specs, cuando el repositorio esté creado.]
-
-### Asistentes de IA
-
-- `AGENTS.md`: instrucciones persistentes para el trabajo en todo el repositorio.
-- `.github/copilot-instructions.md`: instrucciones específicas para GitHub Copilot.
-- `.github/agents/`: agentes especializados que pueden encargarse de subtareas concretas.
-- `.github/prompts/`: prompts reutilizables para tareas iniciadas explícitamente.
-- `.github/skills/`: procedimientos con instrucciones y recursos propios, cargados bajo demanda.
-- `.vscode/mcp.json`: configuración de servidores MCP y herramientas externas.
-
-
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): componentes del sistema y flujo de datos.
+- [`AGENTS.md`](AGENTS.md): instrucciones para los asistentes de IA.
+- `decisions/`: decisiones de diseño ya tomadas (ADRs).
+- `specs/`: encargos de trabajo pendientes, con sus criterios de aceptación.
+- `docs/`: caso de uso, planificación, actas de reuniones y guías de trabajo con IA.
+- `data/raw/`: dataset original. `data/processed/`: datos preparados.
+- `src/`: código fuente. `Notebooks/`: exploración. `script/`: scripts auxiliares.
+- `tests/`: tests automatizados. `output/`: resultados generados.
 
 ## Instalación y uso
 
 [PENDIENTE: se completará cuando exista código ejecutable.]
-
-## Evaluación y resultados
-
-[PENDIENTE: métricas y resultados.]
-
-## Licencia
-
-[PENDIENTE: se decidirá al hacer público el repositorio.]
