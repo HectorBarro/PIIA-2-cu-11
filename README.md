@@ -71,15 +71,29 @@ El dataset fue sacado de Kaggle : https://www.kaggle.com/datasets/devp1866/noisy
 
 ## Estructura del repositorio
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): componentes del sistema y flujo de datos.
-- [`AGENTS.md`](AGENTS.md): instrucciones para los asistentes de IA.
-- `.claude/skills/` y `.claude/agents/`: skills y subagentes, que leen tanto Copilot como Claude Code. `.vscode/mcp.json`: servidores MCP.
-- [`decisions/`](decisions/): decisiones de diseño ya tomadas (ADRs).
-- `specs/`: encargos de trabajo pendientes, con sus criterios de aceptación.
-- `docs/`: caso de uso, planificación, actas de reuniones y guías de trabajo con IA.
-- `data/raw/`: dataset original. `data/processed/`: datos preparados.
-- `src/`: código fuente. `Notebooks/`: exploración. `script/`: scripts auxiliares.
-- `tests/`: tests automatizados. `output/`: resultados generados.
+````
+PIIA-2-cu-11/
+├── .claude/
+│   ├── agents/
+│   └── skills/
+├── .github/
+├── .vscode/
+├── data/
+│   ├── processed/
+│   └── raw/
+├── decisions/
+├── docs/
+├── Notebooks/
+├── output/
+├── script/
+├── specs/
+├── src/
+├── tests/
+├── .gitignore
+├── AGENTS.md
+├── ARCHITECTURE.md
+└── README.md
+```
 
 ## Instalación y uso
 
