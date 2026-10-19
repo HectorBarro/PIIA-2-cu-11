@@ -1,0 +1,49 @@
+[project]
+name = "procesamiento-documental"
+version = "0.1.0"
+description = "Clasificación y extracción de entidades de documentos médicos con un modelo multimodal de Groq (CU-11)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "groq>=1.7",
+    "streamlit>=1.66",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    # Versión exacta: cambiar de versión puede cambiar el formato del código.
+    "ruff==0.17.1",
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [
+    "data/",
+    # Vacío (0 bytes), no es un notebook válido. Quitar cuando tenga contenido.
+    "Notebooks/hector.ipynb",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle
+    "W",   # pycodestyle (avisos)
+    "F",   # Pyflakes
+    "I",   # orden de imports (isort)
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "SIM", # flake8-simplify
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
