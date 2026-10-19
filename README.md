@@ -83,4 +83,23 @@ El dataset fue sacado de Kaggle : https://www.kaggle.com/datasets/devp1866/noisy
 
 ## Instalación y uso
 
-[PENDIENTE: se completará cuando exista código ejecutable.]
+Requiere Python 3.11 o superior.
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate · Linux/macOS: source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+`-e` instala en modo editable el paquete `procesamiento_documental` de `src/`, así que la app, los scripts y los notebooks lo importan sin más. El extra `dev` añade Ruff y pytest.
+
+Copia `.env.example` como `.env` y rellena `GROQ_API_KEY` y `GROQ_MODEL`. `.env` no se sube a git.
+
+Antes de subir cambios:
+
+```bash
+ruff check .
+ruff format --check .
+```
+
+[PENDIENTE: cómo lanzar la app y la evaluación, cuando existan.]
