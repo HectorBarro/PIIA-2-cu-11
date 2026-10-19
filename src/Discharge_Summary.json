@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "discharge-summary.schema.json",
+  "title": "Discharge Summary",
+  "description": "Schema for extracting entities from a hospital discharge summary.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "hospital": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "address": { "type": ["string", "null"] },
+        "npi": { "type": ["string", "null"] }
+      },
+      "required": ["name", "address", "npi"]
+    },
+    "patient": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "dob": {
+          "type": ["string", "null"],
+          "format": "date"
+        },
+        "mrn": { "type": ["string", "null"] }
+      },
+      "required": ["name", "dob", "mrn"]
+    },
+    "diagnosis": { "type": ["string", "null"] },
+    "icd_10": { "type": ["string", "null"] },
+    "hospital_course": { "type": ["string", "null"] },
+    "procedures": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "desc": { "type": ["string", "null"] },
+          "cpt": { "type": ["string", "null"] },
+          "price": { "type": ["number", "null"] }
+        },
+        "required": ["desc", "cpt", "price"]
+      }
+    },
+    "medications": {
+      "type": ["array", "null"],
+      "items": { "type": ["string", "null"] }
+    },
+    "insurance": { "type": ["string", "null"] },
+    "financials": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "total_charges": { "type": ["number", "null"] },
+        "insurance_adjustment": { "type": ["number", "null"] },
+        "patient_responsibility": { "type": ["number", "null"] }
+      },
+      "required": [
+        "total_charges",
+        "insurance_adjustment",
+        "patient_responsibility"
+      ]
+    }
+  },
+  "required": [
+    "hospital",
+    "patient",
+    "diagnosis",
+    "icd_10",
+    "hospital_course",
+    "procedures",
+    "medications",
+    "insurance",
+    "financials"
+  ]
+}
