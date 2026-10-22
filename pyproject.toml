@@ -26,14 +26,6 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.ruff]
-line-length = 100
-extend-exclude = [
-    "data/",
-    # Vacío (0 bytes), no es un notebook válido. Quitar cuando tenga contenido.
-    "Notebooks/hector.ipynb",
-]
-
 [tool.ruff.lint]
 select = [
     "E",   # pycodestyle

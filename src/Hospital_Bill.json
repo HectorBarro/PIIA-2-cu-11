@@ -31,7 +31,6 @@
     },
     "diagnosis": { "type": ["string", "null"] },
     "icd_10": { "type": ["string", "null"] },
-    "hospital_course": { "type": ["string", "null"] },
     "procedures": {
       "type": ["array", "null"],
       "items": {
@@ -70,7 +69,6 @@
     "patient",
     "diagnosis",
     "icd_10",
-    "hospital_course",
     "procedures",
     "medications",
     "insurance",

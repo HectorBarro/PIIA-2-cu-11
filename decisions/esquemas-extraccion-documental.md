@@ -12,6 +12,10 @@ El sistema utilizará dos esquemas JSON independientes:
 - `bill`, definido en `src/Hospital_Bill.json`.
 - `discharge_summary`, definido en `src/Discharge_Summary.json`.
 
+Ambos esquemas mantendrán los mismos campos salvo `hospital_course`, que solo
+formará parte de `discharge_summary`, de acuerdo con los esquemas de ejemplo
+proporcionados por el dataset.
+
 Los archivos seguirán JSON Schema Draft 2020-12 y se utilizarán para describir
 y validar las respuestas estructuradas del modelo.
 
@@ -21,9 +25,10 @@ identificarse, se representará con el valor `null`.
 
 No se permitirán propiedades adicionales que no estén definidas en el esquema.
 
-El esquema de `bill` incluirá `hospital_course` porque este campo aparece en
-los CSV de verdad de referencia locales, aunque no aparezca en el ejemplo
-publicado del dataset.
+No se eliminarán por ahora campos del esquema aunque algunos valores presentes
+en los CSV de verdad de referencia no sean visibles en todas las imágenes.
+Esos campos se conservarán para mantener la compatibilidad con el dataset y se
+devolverán como `null` cuando no sean observables en la imagen.
 
 ## Motivación
 
@@ -38,9 +43,15 @@ Mantener las claves obligatorias con valor `null` cuando no haya datos facilita
 la validación, la edición humana en Streamlit, la exportación y la evaluación
 frente a la verdad de referencia.
 
-Los CSV locales son la fuente de verdad utilizada para la evaluación del
-proyecto. Por ese motivo, la presencia de `hospital_course` en esos datos
-prevalece sobre su ausencia en el ejemplo de la web del dataset.
+Los ejemplos de esquemas proporcionados por el dataset son la fuente utilizada
+para diferenciar las dos clases. Si los CSV locales contienen campos
+adicionales respecto a esos ejemplos, esa discrepancia deberá resolverse antes
+de implementar la evaluación.
+
+El `json_data` de los CSV puede contener valores que no aparecen visualmente en
+la imagen correspondiente. Por ello, la evaluación deberá distinguir entre un
+campo cuyo valor se ha extraído incorrectamente y un campo que no es observable
+en la imagen.
 
 ## Consecuencias
 
@@ -51,6 +62,8 @@ prevalece sobre su ausencia en el ejemplo de la web del dataset.
 - La aplicación y los scripts de evaluación deberán conservar los nombres de
   campo definidos en los esquemas.
 - Una respuesta con propiedades no definidas será inválida.
+- La evaluación no deberá penalizar automáticamente un `null` cuando el campo
+  no sea visible en la imagen, aunque el CSV contenga un valor para él.
 
 ## Referencias
 
