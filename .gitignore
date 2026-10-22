@@ -104,3 +104,4 @@ secrets.json
 
 # Configuración personal de Claude Code
 .claude/settings.local.json
+.copilotignore
