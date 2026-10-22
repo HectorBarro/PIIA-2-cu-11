@@ -108,6 +108,15 @@ pip install -e ".[dev]"
 
 Copia `.env.example` como `.env` y rellena `GROQ_API_KEY` y `GROQ_MODEL`. `.env` no se sube a git.
 
+Para probar una llamada multimodal a Groq con una imagen JPEG de `data/raw/`, ejecuta desde la raíz:
+
+```bash
+.\.venv\Scripts\python.exe -m procesamiento_documental.prueba_api
+```
+
+El script envía el primer JPEG encontrado en orden alfabético al modelo indicado en `GROQ_MODEL`
+y muestra la descripción que devuelve. La imagen se envía a la API online de Groq.
+
 Antes de subir cambios:
 
 ```bash
