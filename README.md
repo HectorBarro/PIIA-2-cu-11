@@ -109,6 +109,14 @@ pip install -e ".[dev]"
 
 Copia `.env.example` como `.env` y rellena `GROQ_API_KEY` y `GROQ_MODEL`. `.env` no se sube a git.
 
+Para comprobar la conexión con Groq antes de probar imágenes, ejecuta desde la raíz:
+
+```bash
+python -m procesamiento_documental.prueba_api
+```
+
+El script envía un mensaje de texto al modelo indicado en `GROQ_MODEL` y muestra la respuesta.
+
 Antes de subir cambios:
 
 ```bash
