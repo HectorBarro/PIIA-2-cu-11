@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado:** en fase inicial. Aún no existe código.
+> **Estado:** en fase inicial. Hay utilidades para probar la API y los prompts; la aplicación todavía no está implementada.
 
 ## Qué es
 
@@ -108,23 +108,31 @@ pip install -e ".[dev]"
 
 Copia `.env.example` como `.env` y rellena `GROQ_API_KEY` y `GROQ_MODEL`. `.env` no se sube a git.
 
-Para probar una llamada multimodal a Groq con una imagen JPEG de `data/raw/`, ejecuta desde la raíz:
+### API de Groq y envío de imágenes
+
+El cliente lee `GROQ_API_KEY` y `GROQ_MODEL` del entorno. Las imágenes de prueba se leen desde `data/raw/`, se codifican en Base64 y se incluyen en el mensaje como una URL `data:image/jpeg;base64,...`, junto con el texto del prompt. Por tanto, la imagen se transmite a la API online de Groq; no se envía únicamente una ruta local. No incluyas en el dataset documentos que no estés autorizado a compartir con ese servicio.
+
+El flujo de clasificación y extracción realiza **dos llamadas consecutivas** con la misma imagen:
+
+1. **Clasificación:** pide una respuesta JSON con `document_type`, cuyo valor debe ser `bill` o `discharge_summary`.
+2. **Extracción:** según el tipo devuelto, carga `src/Hospital_Bill.json` o `src/Discharge_Summary.json` y solicita las entidades con ese esquema. Las claves requeridas deben conservarse; los datos no visibles o ilegibles deben representarse como `null`.
+
+Si la clasificación falla o no devuelve un tipo válido, el script detiene el proceso y no realiza la extracción. La salida estructurada se solicita con `response_format` de tipo `json_schema` en modo estricto. La validación local de la clasificación comprueba que el JSON tenga un `document_type` permitido.
+
+### Scripts y pruebas disponibles
+
+- **`src/procesamiento_documental/prompts.py`**: módulo reutilizable, no un programa independiente. Define los prompts, los tipos documentales y el esquema de clasificación; también construye los mensajes multimodales (texto e imagen) y el `response_format` JSON Schema para las peticiones de clasificación y extracción.
+- **`tests/envio_imagenes_groq.py`**: prueba de extremo a extremo de los prompts del repositorio. Busca el primer JPEG de `data/raw/` en orden alfabético, lo envía primero para clasificar y, si la clasificación es válida, lo vuelve a enviar para extraer datos con el esquema correspondiente. Imprime ambas respuestas en la consola; no guarda resultados en `output/`. Ejecución:
 
 ```bash
-.\.venv\Scripts\python.exe -m procesamiento_documental.prueba_api
-```
-
-El script envía el primer JPEG encontrado en orden alfabético al modelo indicado en `GROQ_MODEL`
-y muestra la descripción que devuelve. La imagen se envía a la API online de Groq.
-
-Para probar los prompts de clasificación y extracción antes de integrarlos en Streamlit:
-
-```powershell
 .\.venv\Scripts\python.exe tests\envio_imagenes_groq.py
 ```
 
-Este script usa una imagen JPEG de `data/raw/`, reutiliza los prompts y esquemas de
-`src/procesamiento_documental/prompts.py` y muestra ambas respuestas. La imagen se envía a Groq.
+- **`tests/test_prompts.py`**: pruebas unitarias locales de la construcción de las peticiones. Comprueba que la clasificación incluye la imagen y su esquema, que la extracción usa el nombre y el esquema adecuados, y que se rechazan tipos documentales desconocidos. No llama a Groq ni comprueba la respuesta real del modelo. Ejecución:
+
+```bash
+.\.venv\Scripts\python.exe -m pytest tests\test_prompts.py
+```
 
 Antes de subir cambios:
 
