@@ -55,6 +55,27 @@ def _document_files(category: str) -> list[Path]:
     ]
 
 
+@st.cache_data
+def _ground_truth() -> dict[str, dict[str, object]]:
+    reference_data = {}
+    source_files = {
+        "bill": DATA_DIR / "medical_bills_ground_truth.csv",
+        "discharge_summary": DATA_DIR / "discharge_summaries_ground_truth.csv",
+    }
+    for document_type, csv_path in source_files.items():
+        if not csv_path.exists():
+            raise FileNotFoundError(
+                f"No se encuentra el archivo de referencia {csv_path}."
+            )
+        rows = pd.read_csv(csv_path)
+        for row in rows.to_dict(orient="records"):
+            reference_data[row["filename"]] = {
+                "document_type": document_type,
+                "entities": json.loads(row["json_data"]),
+            }
+    return reference_data
+
+
 def _flatten_entities(
     value: dict[str, object], prefix: str = ""
 ) -> list[dict[str, str]]:
@@ -73,6 +94,31 @@ def _flatten_entities(
             )
             rows.append({"Campo": field, "Valor": display_value})
     return rows
+
+
+def _flatten_metric_fields(
+    value: dict[str, object], prefix: str = ""
+) -> dict[str, object]:
+    fields = {}
+    for key, item in value.items():
+        field = f"{prefix}.{key}" if prefix else key
+        if isinstance(item, dict) and item:
+            fields.update(_flatten_metric_fields(item, field))
+        else:
+            fields[field] = item
+    return fields
+
+
+def _normalize_metric_value(value: object) -> object:
+    if isinstance(value, str):
+        return " ".join(value.split()).casefold()
+    if isinstance(value, list):
+        return [_normalize_metric_value(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _normalize_metric_value(item) for key, item in sorted(value.items())
+        }
+    return value
 
 
 def _value_from_editor(value: str, original: object) -> object:
@@ -206,7 +252,9 @@ with st.sidebar:
     if document_name:
         st.caption(f"Documento activo: **{document_name}**")
 
-document_tab, chat_tab = st.tabs(["Documento", "Consulta al documento"])
+document_tab, chat_tab, report_tab = st.tabs(
+    ["Documento", "Consulta al documento", "Reporte de métricas"]
+)
 
 with document_tab:
     if image_bytes is None:
@@ -322,3 +370,246 @@ with chat_tab:
             st.info(str(error))
         else:
             st.markdown(answer)
+
+with report_tab:
+    st.subheader("Reporte global de métricas")
+    st.caption(
+        "El reporte resume el dataset completo y los resultados generados durante "
+        "esta sesión. Los documentos pendientes no se procesan automáticamente."
+    )
+
+    dataset_records = []
+    for category, expected_type in (
+        ("Factura médica", "bill"),
+        ("Informe de alta", "discharge_summary"),
+    ):
+        for path in _document_files(category):
+            result = st.session_state.get("document_results", {}).get(
+                str(path.resolve())
+            )
+            prediction = (
+                result.get("document_type") if isinstance(result, dict) else None
+            )
+            is_processed = isinstance(result, dict)
+            dataset_records.append(
+                {
+                    "Documento": path.name,
+                    "Origen": category,
+                    "Tipo esperado": _format_document_type(expected_type),
+                    "Clasificación": _format_document_type(prediction),
+                    "Estado": "Procesado" if isinstance(result, dict) else "Pendiente",
+                    "Resultado": (
+                        "Correcta"
+                        if is_processed and prediction == expected_type
+                        else "Incorrecta"
+                        if is_processed
+                        else "Pendiente"
+                    ),
+                    "Confianza": (
+                        result.get("classification_confidence")
+                        if isinstance(result, dict)
+                        else None
+                    ),
+                    "Tiempo (s)": (
+                        result.get("processing_seconds")
+                        if isinstance(result, dict)
+                        else None
+                    ),
+                    "Resultado bruto": result,
+                }
+            )
+
+    uploaded_records = []
+    for result_key, result in st.session_state.get("document_results", {}).items():
+        if result_key.startswith("upload:") and isinstance(result, dict):
+            uploaded_records.append(
+                {
+                    "Documento": result_key.rsplit(":", maxsplit=1)[-1],
+                    "Origen": "Documento subido",
+                    "Tipo esperado": "No disponible",
+                    "Clasificación": _format_document_type(result.get("document_type")),
+                    "Estado": "Procesado",
+                    "Resultado": "Sin referencia",
+                    "Confianza": result.get("classification_confidence"),
+                    "Tiempo (s)": result.get("processing_seconds"),
+                    "Resultado bruto": result,
+                }
+            )
+
+    records = dataset_records + uploaded_records
+    report_data = pd.DataFrame(records)
+    processed_dataset = [row for row in dataset_records if row["Estado"] == "Procesado"]
+    classified_dataset = processed_dataset
+    correct_classifications = sum(
+        row["Resultado"] == "Correcta" for row in classified_dataset
+    )
+    average_confidence_values = [
+        row["Confianza"]
+        for row in records
+        if isinstance(row["Confianza"], (int, float))
+    ]
+    processing_times = [
+        row["Tiempo (s)"]
+        for row in records
+        if isinstance(row["Tiempo (s)"], (int, float))
+    ]
+    total_dataset = len(dataset_records)
+    processed_uploads = len(uploaded_records)
+
+    metric_columns = st.columns(5)
+    metric_columns[0].metric("Documentos del dataset", total_dataset)
+    metric_columns[1].metric("Procesados", len(processed_dataset))
+    metric_columns[2].metric("Pendientes", total_dataset - len(processed_dataset))
+    metric_columns[3].metric(
+        "Acierto de clasificación",
+        (
+            f"{correct_classifications / len(classified_dataset):.1%}"
+            if classified_dataset
+            else "—"
+        ),
+        help="Comparación con el tipo documental indicado por la carpeta del dataset.",
+    )
+    metric_columns[4].metric(
+        "Tiempo medio",
+        f"{sum(processing_times) / len(processing_times):.2f} s"
+        if processing_times
+        else "—",
+    )
+
+    st.caption(
+        f"Confianza media: "
+        f"{sum(average_confidence_values) / len(average_confidence_values):.1%}"
+        if average_confidence_values
+        else "Confianza media: —"
+    )
+    if processed_uploads:
+        st.caption(
+            f"Documentos subidos y procesados en esta sesión: {processed_uploads}."
+        )
+
+    summary_rows = []
+    for category, _expected_type in (
+        ("Factura médica", "bill"),
+        ("Informe de alta", "discharge_summary"),
+    ):
+        category_records = [
+            row for row in dataset_records if row["Tipo esperado"] == category
+        ]
+        category_processed = [
+            row for row in category_records if row["Estado"] == "Procesado"
+        ]
+        category_classified = category_processed
+        category_correct = sum(
+            row["Resultado"] == "Correcta" for row in category_classified
+        )
+        summary_rows.append(
+            {
+                "Categoría": category,
+                "Total": len(category_records),
+                "Procesados": len(category_processed),
+                "Pendientes": len(category_records) - len(category_processed),
+                "Aciertos": category_correct,
+                "Errores": len(category_classified) - category_correct,
+                "Acierto (%)": (
+                    category_correct / len(category_classified) * 100
+                    if category_classified
+                    else None
+                ),
+            }
+        )
+
+    st.markdown("#### Resumen por categoría")
+    summary_data = pd.DataFrame(summary_rows)
+    st.dataframe(summary_data, hide_index=True, width="stretch")
+    st.bar_chart(summary_data.set_index("Categoría")[["Procesados", "Pendientes"]])
+
+    reference_data = None
+    try:
+        reference_data = _ground_truth()
+    except (
+        FileNotFoundError,
+        json.JSONDecodeError,
+        KeyError,
+        pd.errors.ParserError,
+    ) as error:
+        st.error(f"No se pudieron cargar los datos de referencia: {error}")
+
+    if reference_data is not None:
+        field_totals: dict[str, list[int]] = {}
+        for row in processed_dataset:
+            result = row["Resultado bruto"]
+            entities = result.get("entities")
+            reference = reference_data.get(row["Documento"])
+            if reference is None:
+                continue
+            if not isinstance(entities, dict):
+                entities = {}
+            expected_fields = _flatten_metric_fields(reference["entities"])
+            actual_fields = _flatten_metric_fields(entities)
+            for field, expected in expected_fields.items():
+                if expected is None:
+                    continue
+                counts = field_totals.setdefault(field, [0, 0])
+                counts[0] += 1
+                if field in actual_fields and (
+                    _normalize_metric_value(actual_fields[field])
+                    == _normalize_metric_value(expected)
+                ):
+                    counts[1] += 1
+
+        total_field_values = sum(counts[0] for counts in field_totals.values())
+        matched_field_values = sum(counts[1] for counts in field_totals.values())
+        if total_field_values:
+            st.markdown("#### Coincidencia de campos extraídos")
+            st.metric(
+                "Coincidencia exacta normalizada",
+                f"{matched_field_values / total_field_values:.1%}",
+                help=(
+                    "Compara los campos no nulos con la referencia del dataset; "
+                    "ignora diferencias de mayúsculas y espacios."
+                ),
+            )
+            field_rows = [
+                {
+                    "Campo": field,
+                    "Valores comparados": counts[0],
+                    "Coincidencias": counts[1],
+                    "Coincidencia (%)": counts[1] / counts[0] * 100,
+                }
+                for field, counts in sorted(field_totals.items())
+            ]
+            st.dataframe(
+                pd.DataFrame(field_rows),
+                hide_index=True,
+                width="stretch",
+            )
+        else:
+            st.info(
+                "La métrica de extracción estará disponible cuando haya resultados "
+                "procesados con entidades y referencia."
+            )
+
+    st.markdown("#### Detalle por documento")
+    if report_data.empty:
+        st.info("No hay documentos disponibles para mostrar.")
+    else:
+        display_columns = [
+            "Documento",
+            "Origen",
+            "Estado",
+            "Clasificación",
+            "Resultado",
+            "Confianza",
+            "Tiempo (s)",
+        ]
+        st.dataframe(
+            report_data[display_columns],
+            hide_index=True,
+            width="stretch",
+        )
+        st.download_button(
+            "Descargar detalle CSV",
+            report_data[display_columns].to_csv(index=False).encode("utf-8-sig"),
+            file_name="reporte_metricas_documentos.csv",
+            mime="text/csv",
+        )

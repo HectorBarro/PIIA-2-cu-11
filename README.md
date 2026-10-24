@@ -151,12 +151,45 @@ lenguaje natural. La clasificación, extracción, anotación de bounding boxes y
 respuestas del LLM se mostrarán cuando se conecten sus servicios al backend; la
 interfaz no genera resultados de ejemplo.
 
-Los puntos de conexión están en `src/procesamiento_documental/integraciones.py`:
-`procesar_documento` recibe los bytes de la imagen y devuelve la clasificación,
-la confianza, el tiempo, las entidades y opcionalmente la imagen anotada;
-`responder_pregunta` recibe la imagen, la consulta y el resultado del documento.
-Ambas funciones indican claramente que falta integración hasta que se conecte
-el backend real.
+La pestaña **Reporte de métricas** resume los 1000 documentos del dataset, indica
+cuántos se han procesado en la sesión y muestra clasificación, confianza y
+tiempos por documento. Cuando haya resultados, compara la clasificación con la
+categoría de la carpeta y los campos extraídos con los CSV de referencia
+(coincidencia exacta, ignorando mayúsculas y diferencias de espacios). Los
+resultados se mantienen en la sesión actual de Streamlit y no se procesan
+documentos en lote automáticamente.
+
+#### Integración frontend-backend
+
+Para conectar la interfaz hacen falta **2 puntos de integración**. Son funciones
+de Python en `src/procesamiento_documental/integraciones.py`; no hace falta crear
+dos servidores o dos APIs independientes. El backend puede implementar ambas
+funciones usando los módulos del proyecto, Groq u otros servicios:
+
+| Punto de integración | Entrada del frontend | Respuesta que espera la interfaz | Uso |
+|---|---|---|---|
+| `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, confianza, duración y, opcionalmente, imagen anotada. |
+| `responder_pregunta(imagen, pregunta, resultado)` | Bytes de la imagen, texto de la pregunta y resultado del procesamiento (o `None`) | Texto de respuesta | Consulta en lenguaje natural sobre el documento. |
+
+El contrato de `ResultadoProcesamiento` incluye `document_type` (`bill` o
+`discharge_summary`), `classification_confidence` (0–1 o `None`),
+`processing_seconds` (o `None`), `entities` (objeto con el esquema documental
+correspondiente) y `annotated_image` (bytes de imagen anotada o `None`). Para
+mostrar bounding boxes, el backend puede devolver la imagen ya anotada en ese
+campo; la interfaz todavía no consume coordenadas de cajas como estructura
+separada.
+
+Las métricas agregadas del reporte **no requieren un tercer servicio**: la app
+las calcula con los resultados de procesamiento de la sesión y compara contra
+las etiquetas de las carpetas y los CSV locales de referencia. La navegación
+por las imágenes, la carga de ficheros, la edición y la exportación también son
+funcionalidades del frontend. Actualmente los resultados solo se conservan en
+la sesión activa de Streamlit; si se necesita historial entre sesiones o
+usuarios, habría que añadir persistencia (por ejemplo, una base de datos), que
+no forma parte de estos dos puntos mínimos.
+
+Ambas funciones lanzan `IntegracionPendienteError` mientras no esté conectado
+el backend, para que la interfaz indique explícitamente qué integración falta.
 
 Lanza la aplicación desde la raíz del repositorio:
 
