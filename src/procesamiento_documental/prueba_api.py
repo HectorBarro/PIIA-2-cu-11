@@ -66,7 +66,9 @@ def main() -> None:
     if not response.choices or response.choices[0].message.content is None:
         raise RuntimeError("La API de Groq no devolvió contenido para la imagen.")
 
-    print(f"Imagen enviada: {image_path.relative_to(Path(__file__).resolve().parents[2])}")
+    print(
+        f"Imagen enviada: {image_path.relative_to(Path(__file__).resolve().parents[2])}"
+    )
     print(response.choices[0].message.content)
 
 

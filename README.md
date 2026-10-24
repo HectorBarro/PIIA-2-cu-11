@@ -117,6 +117,15 @@ Para probar una llamada multimodal a Groq con una imagen JPEG de `data/raw/`, ej
 El script envía el primer JPEG encontrado en orden alfabético al modelo indicado en `GROQ_MODEL`
 y muestra la descripción que devuelve. La imagen se envía a la API online de Groq.
 
+Para probar los prompts de clasificación y extracción antes de integrarlos en Streamlit:
+
+```powershell
+.\.venv\Scripts\python.exe tests\envio_imagenes_groq.py
+```
+
+Este script usa una imagen JPEG de `data/raw/`, reutiliza los prompts y esquemas de
+`src/procesamiento_documental/prompts.py` y muestra ambas respuestas. La imagen se envía a Groq.
+
 Antes de subir cambios:
 
 ```bash

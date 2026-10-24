@@ -1,3 +1,10 @@
+
+
+'''La imagen y los datos médicos extraídos se envían a Groq.
+La clasificación inválida detiene el proceso; si la respuesta de extracción no es JSON, 
+el script lo indica y muestra la respuesta original.
+'''
+
 import pytest
 
 from procesamiento_documental.prompts import (
