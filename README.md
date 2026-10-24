@@ -141,4 +141,25 @@ ruff check .
 ruff format --check .
 ```
 
-[PENDIENTE: cómo lanzar la app y la evaluación, cuando existan.]
+### Interfaz Streamlit
+
+La interfaz permite elegir primero la categoría (`bills` o
+`discharge_summaries`) y después una imagen de esa carpeta, o subir documentos
+propios. También permite inspeccionar la imagen, editar la tabla de entidades y
+descargar los resultados en JSON o CSV. Incluye el espacio de consulta en
+lenguaje natural. La clasificación, extracción, anotación de bounding boxes y
+respuestas del LLM se mostrarán cuando se conecten sus servicios al backend; la
+interfaz no genera resultados de ejemplo.
+
+Los puntos de conexión están en `src/procesamiento_documental/integraciones.py`:
+`procesar_documento` recibe los bytes de la imagen y devuelve la clasificación,
+la confianza, el tiempo, las entidades y opcionalmente la imagen anotada;
+`responder_pregunta` recibe la imagen, la consulta y el resultado del documento.
+Ambas funciones indican claramente que falta integración hasta que se conecte
+el backend real.
+
+Lanza la aplicación desde la raíz del repositorio:
+
+```bash
+.\.venv\Scripts\python.exe -m streamlit run src/app.py
+```
