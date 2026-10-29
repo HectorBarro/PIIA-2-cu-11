@@ -97,7 +97,7 @@ PIIA-2-cu-11/
 ├── AGENTS.md
 ├── ARCHITECTURE.md
 └── README.md
-```
+````
 
 ### Especificaciones
 
