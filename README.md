@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado:** en fase inicial. Hay utilidades para probar la API y los prompts; la aplicación todavía no está implementada.
+> **Estado (29-10-2026):** semana 2 de la planificación. Están hechos la ingesta del dataset, los prompts y el cliente de Groq, con sus pruebas. Falta confirmar el modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)), y la app todavía no existe.
 
 ## Qué es
 
@@ -33,12 +33,12 @@ Las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir
 
 ### Fuera del proyecto
 
-- Entrenar o ajustar (fine-tuning) modelos propios.
+- Entrenar o ajustar (*fine-tuning*) modelos propios.
 - De momento, las ampliaciones de la planificación. Se abordarán, todas o en parte, solo si el alcance anterior se termina a tiempo:
   - Detección de anomalías y reglas de negocio sobre los datos extraídos.
   - Indicador de evidencia: el fragmento de texto literal en el que se basa cada dato.
   - Inferencia local con vLLM y un modelo abierto, en lugar de la API online.
-  - Resaltado en la imagen (bounding boxes) de dónde está cada dato.
+  - Resaltado en la imagen (*bounding boxes*) de dónde está cada dato.
 
 ## Equipo
 
@@ -60,43 +60,48 @@ Las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir
 | Factura médica (`bill`) | 500 | `data/raw/Data/bills/` | `data/raw/Data/medical_bills_ground_truth.csv` |
 | Informe de alta (`discharge_summary`) | 500 | `data/raw/Data/discharge_summaries/` | `data/raw/Data/discharge_summaries_ground_truth.csv` |
 
-El dataset fue sacado de Kaggle : https://www.kaggle.com/datasets/devp1866/noisy-medical-document-images-ocr?resource=download 
+Origen: [Noisy Medical Document Images (Kaggle)](https://www.kaggle.com/datasets/devp1866/noisy-medical-document-images-ocr).
+
+La verdad de referencia incluye valores que no aparecen en todas las imágenes (por ejemplo, `medications` en las facturas). Cómo puntuarlos en la evaluación está pendiente de un ADR.
 
 ## Tecnologías
 
-- Python
-- Streamlit para la interfaz
-- API de Groq para el modelo multimodal. Candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. [PENDIENTE: comprobar que funciona con nuestros documentos. Es un modelo en *preview* en Groq y puede retirarse sin aviso.]
-- Ruff como linter y formateador
+- Python 3.11 o superior.
+- Streamlit para la interfaz ([ADR](decisions/interfaz-streamlit.md)).
+- API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. **Sin confirmar:** en la primera prueba, con una sola factura, clasificó bien 5 de 5 veces, pero la extracción solo devolvió un JSON válido 2 de 5 veces. La confirmación o el descarte se anotarán aquí al cerrar [`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md). Es un modelo en *preview* en Groq y puede retirarse sin aviso.
+- Ruff como linter y formateador ([ADR](decisions/linter-ruff.md)), y pytest para las pruebas.
 
 ## Estructura del repositorio
 
-````
-PIIA-2-cu-11/
-├── .claude/
-│   ├── agents/
-│   └── skills/
-├── .github/
-├── .vscode/
-├── data/
-│   ├── processed/
-│   └── raw/
-├── decisions/
-├── docs/
-├── output/
-├── script/
-├── specs/
-├── src/
-├── tests/
-├── .gitignore
-├── AGENTS.md
-├── ARCHITECTURE.md
-└── README.md
-```
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): componentes de la solución y flujo de datos entre ellos.
+- [`AGENTS.md`](AGENTS.md): instrucciones para los asistentes de IA (qué leer antes de actuar y qué no tocar).
+- [`decisions/`](decisions/): ADRs con las decisiones de diseño ya tomadas, uno por decisión.
+- [`specs/`](specs/): encargos de trabajo pendientes, cada uno con sus criterios de aceptación (ver la tabla siguiente).
+- `src/procesamiento_documental/`: el paquete con la lógica reutilizable (ingesta, prompts, cliente de Groq). La app y los scripts lo importan.
+- `src/Hospital_Bill.json`, `src/Discharge_Summary.json`: esquemas JSON de extracción de cada tipo ([ADR](decisions/esquemas-extraccion-documental.md)).
+- `tests/`: pruebas unitarias (`test_*.py`, sin red) y la prueba manual contra Groq (`envio_imagenes_groq.py`).
+- `script/`: scripts de prueba y evaluación del modelo. Solo llaman a funciones de `src/`.
+- `data/raw/`: el dataset original. No se modifica.
+- `data/processed/`: datos derivados.
+- `output/`: resultados generados por los scripts (no se suben a git).
+- `docs/`: caso de uso, planificación, diseño de la interfaz, actas y material de las reuniones.
+- `.claude/`, `.github/`, `.vscode/`: configuración de los asistentes de IA ([ADR](decisions/configuracion-asistentes.md)).
+- `pyproject.toml`: dependencias y configuración de Ruff y pytest.
+
+### Especificaciones
+
+En orden de ejecución; cada una depende de las anteriores.
+
+| Spec | Encargo | Semana | Estado |
+|---|---|---|---|
+| [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Pendiente |
+| [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente |
+| [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
+| [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
+
+Por escribir: preguntas sobre el documento (semana 4) y evaluación de la precisión (semana 5; antes hace falta el ADR sobre los campos no observables).
 
 ## Instalación y uso
-
-Requiere Python 3.11 o superior.
 
 ```bash
 python -m venv .venv
@@ -104,55 +109,46 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-`-e` instala en modo editable el paquete `procesamiento_documental` de `src/`, así que la app, los scripts y los notebooks lo importan sin más. El extra `dev` añade Ruff y pytest.
+`-e` instala en modo editable el paquete `procesamiento_documental` de `src/`, así que la app, los scripts y las pruebas lo importan sin más. Es obligatorio: los esquemas JSON están en `src/`, fuera del paquete, y solo se encuentran con la instalación editable. El extra `dev` añade Ruff y pytest.
 
-Copia `.env.example` como `.env` y rellena `GROQ_API_KEY` y `GROQ_MODEL`. `.env` no se sube a git.
+Crea en la raíz un fichero `.env` (no se sube a git) con tu clave de Groq y el modelo:
 
-### API de Groq y envío de imágenes
-
-El cliente lee `GROQ_API_KEY` y `GROQ_MODEL` del entorno. Las imágenes de prueba se leen desde `data/raw/`, se codifican en Base64 y se incluyen en el mensaje como una URL `data:image/jpeg;base64,...`, junto con el texto del prompt. Por tanto, la imagen se transmite a la API online de Groq; no se envía únicamente una ruta local. No incluyas en el dataset documentos que no estés autorizado a compartir con ese servicio.
-
-El flujo de clasificación y extracción realiza **dos llamadas consecutivas** con la misma imagen:
-
-1. **Clasificación:** pide una respuesta JSON con `document_type`, cuyo valor debe ser `bill` o `discharge_summary`.
-2. **Extracción:** según el tipo devuelto, carga `src/Hospital_Bill.json` o `src/Discharge_Summary.json` y solicita las entidades con ese esquema. Las claves requeridas deben conservarse; los datos no visibles o ilegibles deben representarse como `null`.
-
-Si la clasificación falla o no devuelve un tipo válido, el script detiene el proceso y no realiza la extracción. La salida estructurada se solicita con `response_format` de tipo `json_schema` en modo estricto. La validación local de la clasificación comprueba que el JSON tenga un `document_type` permitido.
-
-### Scripts y pruebas disponibles
-
-- **`src/procesamiento_documental/prompts.py`**: módulo reutilizable, no un programa independiente. Define los prompts, los tipos documentales y el esquema de clasificación; también construye los mensajes multimodales (texto e imagen) y el `response_format` JSON Schema para las peticiones de clasificación y extracción.
-- **`src/procesamiento_documental/ingesta.py`**: módulo reutilizable de ingesta. `load_dataset()` lee los dos CSV de verdad de referencia de `data/raw/Data/` y devuelve cada imagen con su tipo real y su JSON de referencia; falla si falta una imagen o una fila es incoherente. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija, e `image_to_data_url()` codifica un JPEG como data URL en Base64 para enviarlo a Groq.
-- **`src/procesamiento_documental/cliente.py`**: módulo reutilizable y única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL` (no carga `.env`: lo hace quien lo llama); `classify()` devuelve el tipo documental validado y `extract()` el JSON en bruto de la extracción, con el esquema del tipo. Cada respuesta incluye la latencia, los tokens de entrada y salida y el número de intentos. Ante un 429, un fallo de conexión o un error 5xx espera (lo que indique la cabecera `retry-after` o 2, 4, 8… segundos) y reintenta hasta 5 veces; si Groq pide esperar más de 60 s, falla sin esperar. La latencia mide solo el intento que tuvo éxito. Cualquier fallo de la llamada o una clasificación inválida lanza `ModelError`.
-- **`tests/envio_imagenes_groq.py`**: prueba de extremo a extremo de los prompts del repositorio. Busca el primer JPEG de `data/raw/` en orden alfabético, lo envía primero para clasificar y, si la clasificación es válida, lo vuelve a enviar para extraer datos con el esquema correspondiente. Imprime ambas respuestas en la consola; no guarda resultados en `output/`. Ejecución:
-
-```bash
-.\.venv\Scripts\python.exe tests\envio_imagenes_groq.py
+```
+GROQ_API_KEY=tu_clave
+GROQ_MODEL=qwen/qwen3.8-27b
 ```
 
-- **`tests/test_prompts.py`**: pruebas unitarias locales de la construcción de las peticiones. Comprueba que la clasificación incluye la imagen y su esquema, que la extracción usa el nombre y el esquema adecuados, y que se rechazan tipos documentales desconocidos. No llama a Groq ni comprueba la respuesta real del modelo. Ejecución:
+> **Privacidad:** las imágenes se envían completas, codificadas en Base64, a la API online de Groq. No proceses documentos que no estés autorizado a compartir con ese servicio.
+
+### Cómo funciona el procesamiento
+
+Cada documento se procesa con **dos llamadas** consecutivas a Groq, con la misma imagen:
+
+1. **Clasificación:** el modelo devuelve `{"document_type": ...}` con `bill` o `discharge_summary`. Si la respuesta no es válida, no se hace la extracción.
+2. **Extracción:** con el esquema del tipo devuelto, el modelo devuelve las entidades en JSON. Se mantienen todas las claves del esquema; los datos no visibles o ilegibles van como `null`.
+
+Las dos llamadas piden salida estructurada con `response_format` de tipo `json_schema` en modo estricto.
+
+### Código
+
+| Módulo | Qué hace |
+|---|---|
+| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia y enlaza cada fila con su imagen; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica un JPEG para enviarlo a Groq. |
+| `prompts.py` | Prompts, tipos documentales y esquema de clasificación. Construye los mensajes multimodales y el `response_format` de cada llamada. |
+| `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`. |
+
+### Pruebas
 
 ```bash
-.\.venv\Scripts\python.exe -m pytest tests\test_prompts.py
-```
-
-- **`tests/test_ingesta.py`**: pruebas unitarias de la ingesta sobre un dataset mínimo que crean en un directorio temporal, sin leer `data/raw/`. Comprueban el enlace entre filas e imágenes, el rechazo de filas incoherentes, la muestra reproducible y la codificación de la imagen. Ejecución:
-
-```bash
-.\.venv\Scripts\python.exe -m pytest tests\test_ingesta.py
-```
-
-- **`tests/test_cliente.py`**: pruebas unitarias del cliente con respuestas simuladas de Groq, sin llamar a la API ni gastar cuota. Comprueban la clasificación y la extracción, los reintentos ante 429, fallos de conexión y errores 5xx, que un error 400 no se reintenta y que se rechazan clasificaciones inválidas. Ejecución:
-
-```bash
-.\.venv\Scripts\python.exe -m pytest tests\test_cliente.py
-```
-
-Antes de subir cambios:
-
-```bash
-ruff check .
+python -m pytest     # pruebas unitarias, sin red ni cuota de Groq
+ruff check .         # obligatorio antes de subir cambios
 ruff format --check .
 ```
 
-[PENDIENTE: cómo lanzar la app y la evaluación, cuando existan.]
+Prueba de extremo a extremo con la API real: clasifica y extrae el primer JPEG de `data/raw/` e imprime las dos respuestas, sin guardar nada.
+
+```bash
+python tests/envio_imagenes_groq.py
+```
+
+[PENDIENTE: cómo lanzar el script de prueba del modelo, la app y la evaluación, cuando existan.]
