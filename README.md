@@ -48,7 +48,9 @@ Las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir
 | Alejandro Barros | Estudiante | alejandro.barros0@rai.usc.es |
 | Rodrigo Boquete | Estudiante | rodrigo.boquete@rai.usc.es |
 
-**Tutor profesional (SDG Group):** Adriano Pezzi Fernández · adrianoluis.pezzi@sdggroup.com
+**Tutores profesionales (SDG Group):** Adriano Pezzi Fernández · adrianoluis.pezzi@sdggroup.com 
+Esteban Fabello Gonzalez · esteban.fabello@sdggroup.com
+Pablo Hervada Presedo · pablo.hervada@sdggroup.com
 **Tutor académico (USC):** Ismael Rodríguez Fernández · ismael.rodriguez@usc.es
 
 ## Datos
@@ -73,20 +75,29 @@ La verdad de referencia incluye valores que no aparecen en todas las imágenes (
 
 ## Estructura del repositorio
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): componentes de la solución y flujo de datos entre ellos.
-- [`AGENTS.md`](AGENTS.md): instrucciones para los asistentes de IA (qué leer antes de actuar y qué no tocar).
-- [`decisions/`](decisions/): ADRs con las decisiones de diseño ya tomadas, uno por decisión.
-- [`specs/`](specs/): encargos de trabajo pendientes, cada uno con sus criterios de aceptación (ver la tabla siguiente).
-- `src/procesamiento_documental/`: el paquete con la lógica reutilizable (ingesta, prompts, cliente de Groq). La app y los scripts lo importan.
-- `src/Hospital_Bill.json`, `src/Discharge_Summary.json`: esquemas JSON de extracción de cada tipo ([ADR](decisions/esquemas-extraccion-documental.md)).
-- `tests/`: pruebas unitarias (`test_*.py`, sin red) y la prueba manual contra Groq (`envio_imagenes_groq.py`).
-- `script/`: scripts de prueba y evaluación del modelo. Solo llaman a funciones de `src/`.
-- `data/raw/`: el dataset original. No se modifica.
-- `data/processed/`: datos derivados.
-- `output/`: resultados generados por los scripts (no se suben a git).
-- `docs/`: caso de uso, planificación, diseño de la interfaz, actas y material de las reuniones.
-- `.claude/`, `.github/`, `.vscode/`: configuración de los asistentes de IA ([ADR](decisions/configuracion-asistentes.md)).
-- `pyproject.toml`: dependencias y configuración de Ruff y pytest.
+````
+PIIA-2-cu-11/
+├── .claude/       # Configuración de asistentes de IA para el proyecto
+│   ├── agents/    # Definiciones de agentes especializados
+│   └── skills/    # Instrucciones y habilidades reutilizables para los agentes
+├── .github/       # Configuración de GitHub, como flujos de integración continua
+├── .vscode/       # Configuración recomendada para trabajar en VS Code
+├── data/          # Datos del proyecto
+│   ├── processed/ # Datos derivados o transformados durante el procesamiento
+│   └── raw/       # Dataset original y datos de referencia
+├── decisions/     # Decisiones de arquitectura y diseño (ADR)
+├── docs/          # Documentación general, materiales y actas del proyecto
+├── Notebooks/     # Cuadernos para exploración y experimentación con los datos
+├── output/        # Resultados generados, métricas y exportaciones
+├── script/        # Scripts auxiliares, incluida la evaluación del modelo
+├── specs/         # Especificaciones de las tareas y funcionalidades pendientes
+├── src/           # Código fuente de la aplicación y del procesamiento documental
+├── tests/         # Pruebas automatizadas del proyecto
+├── .gitignore
+├── AGENTS.md
+├── ARCHITECTURE.md
+└── README.md
+```
 
 ### Especificaciones
 
