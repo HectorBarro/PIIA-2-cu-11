@@ -51,7 +51,9 @@ Cada mensaje de `errors` empieza por la ruta del campo, con la misma notación q
   6. `patient.dob` es `"03/11/1978"` o `"19781103"`: inválido por formato en los dos casos. El segundo detecta una versión de `jsonschema` que valida `date` solo con `date.fromisoformat`, que en Python 3.11 lo acepta.
   7. `patient.dob` es `null` y `medications` es `[]`: válido, y `missing_fields` contiene `patient.dob` y `medications`.
   8. `document_type="invoice"`: lanza `ValueError`.
-- Con `discharge_summary`, un JSON sin `hospital_course` es inválido.
+- El mismo fichero cubre estos casos con `discharge_summary`:
+  1. Un JSON sin `hospital_course`: inválido.
+  2. `hospital.npi` es `null`, `procedures[1].cpt` es `null` y `medications` es `[]`: válido, y `missing_fields` es exactamente `["hospital.npi", "procedures[1].cpt", "medications"]`, en ese orden.
 - `python -m pytest` en verde, con todas las pruebas del repositorio.
 - `ruff check .` y `ruff format --check .` en verde.
 - `README.md` describe el módulo en su sección de código.
