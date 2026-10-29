@@ -1,0 +1,101 @@
+"""Ingesta del dataset: imágenes JPEG y verdad de referencia de `data/raw/`."""
+
+import base64
+import csv
+import json
+import random
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from procesamiento_documental.prompts import (
+    DOCUMENT_TYPE_BILL,
+    DOCUMENT_TYPE_DISCHARGE_SUMMARY,
+    DOCUMENT_TYPES,
+)
+
+# Válido con el paquete instalado en modo editable (`pip install -e .`).
+DEFAULT_DATA_DIR: Final = Path(__file__).resolve().parents[2] / "data" / "raw" / "Data"
+
+# Carpeta de imágenes y CSV de verdad de referencia de cada tipo documental.
+DATASET_LAYOUT: Final = {
+    DOCUMENT_TYPE_BILL: ("bills", "medical_bills_ground_truth.csv"),
+    DOCUMENT_TYPE_DISCHARGE_SUMMARY: (
+        "discharge_summaries",
+        "discharge_summaries_ground_truth.csv",
+    ),
+}
+
+JPEG_SIGNATURE: Final = b"\xff\xd8\xff"
+
+
+@dataclass(frozen=True)
+class Document:
+    """Una imagen del dataset con su tipo real y su verdad de referencia."""
+
+    image_path: Path
+    document_type: str
+    ground_truth: dict
+
+    @property
+    def filename(self) -> str:
+        return self.image_path.name
+
+
+def load_dataset(data_dir: Path = DEFAULT_DATA_DIR) -> list[Document]:
+    """Lee los CSV de verdad de referencia y enlaza cada fila con su imagen.
+
+    Devuelve primero las facturas y después los informes de alta, en el orden de
+    los CSV. Falla si a una fila le falta la imagen, si su tipo no es el de su CSV
+    o si su JSON no es un objeto.
+    """
+    documents = []
+    for document_type, (image_dir, csv_name) in DATASET_LAYOUT.items():
+        documents.extend(
+            _load_ground_truth(data_dir / csv_name, data_dir / image_dir, document_type)
+        )
+    return documents
+
+
+def _load_ground_truth(
+    csv_path: Path, image_dir: Path, document_type: str
+) -> list[Document]:
+    """Lee un CSV de verdad de referencia (`filename`, `document_type`, `json_data`)."""
+    documents = []
+    with csv_path.open(encoding="utf-8", newline="") as csv_file:
+        for row in csv.DictReader(csv_file):
+            filename = row["filename"]
+            if row["document_type"] != document_type:
+                raise ValueError(
+                    f"{csv_path.name}: {filename} tiene tipo "
+                    f"{row['document_type']!r}; se esperaba {document_type!r}."
+                )
+            image_path = image_dir / filename
+            if not image_path.is_file():
+                raise FileNotFoundError(f"Falta la imagen {image_path}.")
+            ground_truth = json.loads(row["json_data"])
+            if not isinstance(ground_truth, dict):
+                raise ValueError(
+                    f"{csv_path.name}: la verdad de {filename} no es un objeto JSON."
+                )
+            documents.append(Document(image_path, document_type, ground_truth))
+    return documents
+
+
+def sample_documents(
+    documents: list[Document], per_type: int, *, seed: int
+) -> list[Document]:
+    """Elige al azar `per_type` documentos de cada tipo, de forma reproducible."""
+    rng = random.Random(seed)
+    sample = []
+    for document_type in DOCUMENT_TYPES:
+        candidates = [doc for doc in documents if doc.document_type == document_type]
+        sample.extend(rng.sample(candidates, per_type))
+    return sample
+
+
+def image_to_data_url(image: bytes) -> str:
+    """Codifica un JPEG como data URL en base64, el formato que se envía a Groq."""
+    if not image.startswith(JPEG_SIGNATURE):
+        raise ValueError("La imagen no es un JPEG.")
+    return "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")

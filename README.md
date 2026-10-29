@@ -122,6 +122,8 @@ Si la clasificación falla o no devuelve un tipo válido, el script detiene el p
 ### Scripts y pruebas disponibles
 
 - **`src/procesamiento_documental/prompts.py`**: módulo reutilizable, no un programa independiente. Define los prompts, los tipos documentales y el esquema de clasificación; también construye los mensajes multimodales (texto e imagen) y el `response_format` JSON Schema para las peticiones de clasificación y extracción.
+- **`src/procesamiento_documental/ingesta.py`**: módulo reutilizable de ingesta. `load_dataset()` lee los dos CSV de verdad de referencia de `data/raw/Data/` y devuelve cada imagen con su tipo real y su JSON de referencia; falla si falta una imagen o una fila es incoherente. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija, e `image_to_data_url()` codifica un JPEG como data URL en Base64 para enviarlo a Groq.
+- **`src/procesamiento_documental/cliente.py`**: módulo reutilizable y única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL` (no carga `.env`: lo hace quien lo llama); `classify()` devuelve el tipo documental validado y `extract()` el JSON en bruto de la extracción, con el esquema del tipo. Cada respuesta incluye la latencia, los tokens de entrada y salida y el número de intentos. Ante un 429, un fallo de conexión o un error 5xx espera (lo que indique la cabecera `retry-after` o 2, 4, 8… segundos) y reintenta hasta 5 veces; si Groq pide esperar más de 60 s, falla sin esperar. La latencia mide solo el intento que tuvo éxito. Cualquier fallo de la llamada o una clasificación inválida lanza `ModelError`.
 - **`tests/envio_imagenes_groq.py`**: prueba de extremo a extremo de los prompts del repositorio. Busca el primer JPEG de `data/raw/` en orden alfabético, lo envía primero para clasificar y, si la clasificación es válida, lo vuelve a enviar para extraer datos con el esquema correspondiente. Imprime ambas respuestas en la consola; no guarda resultados en `output/`. Ejecución:
 
 ```bash
@@ -132,6 +134,18 @@ Si la clasificación falla o no devuelve un tipo válido, el script detiene el p
 
 ```bash
 .\.venv\Scripts\python.exe -m pytest tests\test_prompts.py
+```
+
+- **`tests/test_ingesta.py`**: pruebas unitarias de la ingesta sobre un dataset mínimo que crean en un directorio temporal, sin leer `data/raw/`. Comprueban el enlace entre filas e imágenes, el rechazo de filas incoherentes, la muestra reproducible y la codificación de la imagen. Ejecución:
+
+```bash
+.\.venv\Scripts\python.exe -m pytest tests\test_ingesta.py
+```
+
+- **`tests/test_cliente.py`**: pruebas unitarias del cliente con respuestas simuladas de Groq, sin llamar a la API ni gastar cuota. Comprueban la clasificación y la extracción, los reintentos ante 429, fallos de conexión y errores 5xx, que un error 400 no se reintenta y que se rechazan clasificaciones inválidas. Ejecución:
+
+```bash
+.\.venv\Scripts\python.exe -m pytest tests\test_cliente.py
 ```
 
 Antes de subir cambios:
