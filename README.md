@@ -97,7 +97,7 @@ PIIA-2-cu-11/
 ├── AGENTS.md
 ├── ARCHITECTURE.md
 └── README.md
-```
+````
 
 ### Especificaciones
 
@@ -105,7 +105,7 @@ En orden de ejecución; cada una depende de las anteriores.
 
 | Spec | Encargo | Semana | Estado |
 |---|---|---|---|
-| [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Pendiente |
+| [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
 | [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
