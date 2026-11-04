@@ -144,9 +144,10 @@ Las dos llamadas piden salida estructurada con `response_format` de tipo `json_s
 
 | Módulo | Qué hace |
 |---|---|
-| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia y enlaza cada fila con su imagen; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica un JPEG para enviarlo a Groq. |
+| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia y enlaza cada fila con su imagen; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica imágenes JPEG o PNG para enviarlas a Groq. |
 | `prompts.py` | Prompts, tipos documentales y esquema de clasificación. Construye los mensajes multimodales y el `response_format` de cada llamada. |
 | `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`. |
+| `integraciones.py` | `procesar_documento()` conecta la app con el cliente de Groq: clasifica la imagen y convierte la extracción JSON en los campos que muestra la interfaz. |
 
 ### Pruebas
 
@@ -167,10 +168,10 @@ python tests/envio_imagenes_groq.py
 La interfaz permite elegir primero la categoría (`bills` o
 `discharge_summaries`) y después una imagen de esa carpeta, o subir documentos
 propios. También permite inspeccionar la imagen, editar la tabla de entidades y
-descargar los resultados en JSON o CSV. Incluye el espacio de consulta en
-lenguaje natural. La clasificación, extracción, anotación de bounding boxes y
-respuestas del LLM se mostrarán cuando se conecten sus servicios al backend; la
-interfaz no genera resultados de ejemplo.
+descargar los resultados en JSON o CSV. La clasificación y los campos extraídos
+se procesan con Groq y aparecen en la interfaz. Las bounding boxes y las
+respuestas a preguntas quedan pendientes; la interfaz no genera resultados de
+ejemplo.
 
 La pestaña **Reporte de métricas** resume los 1000 documentos del dataset, indica
 cuántos se han procesado en la sesión y muestra clasificación, confianza y
@@ -182,7 +183,7 @@ documentos en lote automáticamente.
 
 #### Integración frontend-backend
 
-Para conectar la interfaz hacen falta **2 puntos de integración**. Son funciones
+La interfaz contempla **2 puntos de integración**. Son funciones
 de Python en `src/procesamiento_documental/integraciones.py`; no hace falta crear
 dos servidores o dos APIs independientes. El backend puede implementar ambas
 funciones usando los módulos del proyecto, Groq u otros servicios:
@@ -209,8 +210,12 @@ la sesión activa de Streamlit; si se necesita historial entre sesiones o
 usuarios, habría que añadir persistencia (por ejemplo, una base de datos), que
 no forma parte de estos dos puntos mínimos.
 
-Ambas funciones lanzan `IntegracionPendienteError` mientras no esté conectado
-el backend, para que la interfaz indique explícitamente qué integración falta.
+`procesar_documento()` está conectado: codifica la imagen, ejecuta la
+clasificación y la extracción de Groq y devuelve el tipo predicho, las entidades
+y el tiempo total de procesamiento. Groq no proporciona confianza de
+clasificación, por lo que ese campo queda vacío. Los errores se muestran en la
+interfaz con la etapa que ha fallado. `responder_pregunta()` sigue lanzando
+`IntegracionPendienteError` hasta que se implemente esa funcionalidad.
 
 Lanza la aplicación desde la raíz del repositorio:
 

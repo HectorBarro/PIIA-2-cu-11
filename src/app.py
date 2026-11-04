@@ -5,14 +5,17 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from dotenv import load_dotenv
 
 from procesamiento_documental.integraciones import (
+    ErrorProcesamiento,
     IntegracionPendienteError,
     procesar_documento,
     responder_pregunta,
 )
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "Data"
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 DOCUMENT_DIRECTORIES = {
     "Factura médica": DATA_DIR / "bills",
     "Informe de alta": DATA_DIR / "discharge_summaries",
@@ -334,15 +337,18 @@ with document_tab:
         with status_column:
             if process_clicked:
                 try:
-                    processed_result = procesar_documento(image_bytes)
+                    with st.spinner("Clasificando y extrayendo datos con Groq..."):
+                        processed_result = procesar_documento(image_bytes)
                 except IntegracionPendienteError as error:
                     st.info(str(error))
+                except ErrorProcesamiento as error:
+                    st.error(str(error))
                 else:
                     results = st.session_state.setdefault("document_results", {})
                     results[document_key] = processed_result
                     st.rerun()
             else:
-                st.caption("El procesamiento todavía no está conectado al backend.")
+                st.caption("Pulsa el botón para clasificar y extraer los datos.")
 
 with chat_tab:
     st.subheader("Pregunta sobre el documento")
