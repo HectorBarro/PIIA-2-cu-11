@@ -8,8 +8,8 @@ state: Pendiente
 ## Qué construir
 Dos ampliaciones de la app de `specs/prototipo-streamlit.md`, con su lógica en `src/`:
 
-1. **Edición y validación humana.** Las tres tablas de resultados (`campos`, `procedimientos`, `medicamentos`) pasan a ser editables con `st.data_editor`. En `procedimientos` y `medicamentos` se pueden añadir y borrar filas. La columna `campo` no se edita. Tras cada cambio, la app reconstruye el JSON y lo vuelve a validar contra el esquema. Un botón «Marcar como validado» queda activo solo si el JSON editado es válido, y guarda en `st.session_state` que una persona lo ha revisado. Cualquier edición posterior vuelve a dejarlo como no validado.
-2. **Exportación.** Tres `st.download_button`, activos solo si el JSON editado es válido, que descargan el resultado como se indica abajo. `<imagen>` es el nombre del fichero subido sin la extensión.
+1. **Edición y validación humana.** Las tres tablas de resultados (`campos`, `procedimientos`, `medicamentos`) de la pestaña «Documento» pasan a ser editables con `st.data_editor`. En `procedimientos` y `medicamentos` se pueden añadir y borrar filas. La columna `campo` no se edita. Tras cada cambio, la app reconstruye el JSON y lo vuelve a validar contra el esquema. Un botón «Marcar como validado» queda activo solo si el JSON editado es válido, y guarda en `st.session_state` que una persona lo ha revisado. Cualquier edición posterior vuelve a dejarlo como no validado.
+2. **Exportación.** Tres `st.download_button`, activos solo si el JSON editado es válido, que descargan el resultado como se indica abajo. `<imagen>` es el nombre del documento activo sin la extensión, tanto si viene del dataset local como si se ha subido.
    - **JSON** (`<imagen>_entidades.json`): un objeto con `source_file`, `document_type`, `validated_by_human` (`true` o `false`) y `entities`, que es el JSON editado tal cual lo define el esquema.
    - **CSV** (`<imagen>_entidades.csv`): dos columnas, `campo` y `valor`, con una fila por valor del JSON y la notación de ruta de `missing_fields` (`patient.name`, `procedures[0].cpt`, `medications[1]`).
    - **Excel** (`<imagen>_entidades.xlsx`): una hoja por tabla (`campos`, `procedimientos`, `medicamentos`).
@@ -22,7 +22,7 @@ En `src/procesamiento_documental/` se añaden:
 Es uno de los objetivos fijados. El modelo se equivoca en algunos campos (por ejemplo, quitó el prefijo `MRN-` en la primera prueba). La persona usuaria tiene que poder corregirlo antes de exportar, y el fichero exportado tiene que decir si alguien lo ha revisado.
 
 ## Restricciones
-- Aplica `decisions/interfaz-streamlit.md`: la conversión entre tablas y JSON, la validación y la generación de los ficheros viven en `src/`. `app.py` solo coloca los componentes.
+- Aplica `decisions/interfaz-streamlit.md`: la conversión entre tablas y JSON, la validación y la generación de los ficheros viven en `src/`. `src/app.py` solo coloca los componentes.
 - Aplica `decisions/esquemas-extraccion-documental.md`: lo exportado conserva los nombres de campo del esquema, todas sus claves obligatorias y `null` donde no hay dato.
 - La validación es la de `validate_extraction()` de `specs/validacion-extraccion.md`; no se escribe otra.
 - Los códigos como `cpt` o `npi` se tratan siempre como texto, para no perder los ceros a la izquierda (`"0260"`).
