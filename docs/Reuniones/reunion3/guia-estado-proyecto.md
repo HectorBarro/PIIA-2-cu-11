@@ -181,10 +181,13 @@ La imagen viaja dentro de la petición HTTP: no se envía una ruta local, se env
 ```python
 messages = [
     {"role": "system", "content": CLASSIFICATION_SYSTEM_PROMPT},
-    {"role": "user", "content": [
-        {"type": "text", "text": "Classify the attached document."},
-        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}},
-    ]},
+    {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "Classify the attached document."},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,..."}},
+        ],
+    },
 ]
 response_format = {
     "type": "json_schema",
@@ -194,8 +197,12 @@ response_format = {
         "schema": {
             "type": "object",
             "additionalProperties": False,
-            "properties": {"document_type": {"type": "string",
-                                             "enum": ["bill", "discharge_summary"]}},
+            "properties": {
+                "document_type": {
+                    "type": "string",
+                    "enum": ["bill", "discharge_summary"],
+                }
+            },
             "required": ["document_type"],
         },
     },
@@ -205,8 +212,13 @@ response_format = {
 **Paso 5 — Llamar a Groq** (`ModelClient.complete`). Envía `model`, `messages` y `response_format` a `chat.completions.create`. Si la llamada falla por un motivo transitorio, espera y reintenta. Mide la latencia y lee los tokens consumidos. Devuelve:
 
 ```python
-ModelResponse(content='{"document_type": "bill"}', latency_s=0.86,
-              input_tokens=..., output_tokens=..., attempts=1)
+ModelResponse(
+    content='{"document_type": "bill"}',
+    latency_s=0.86,
+    input_tokens=...,
+    output_tokens=...,
+    attempts=1,
+)
 ```
 
 **Paso 6 — Validar la clasificación** (`cliente.parse_classification`). Comprueba que el texto es JSON, que es un objeto y que `document_type` es uno de los dos valores permitidos. Si no, lanza `ModelError` y **no se hace la extracción**.
