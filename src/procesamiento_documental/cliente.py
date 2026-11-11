@@ -26,6 +26,8 @@ SCHEMA_PATHS: Final = {
     DOCUMENT_TYPE_DISCHARGE_SUMMARY: SCHEMA_DIR / "Discharge_Summary.json",
 }
 
+# Temperatura fija para reducir la variación entre llamadas iguales.
+TEMPERATURE: Final = 0
 MAX_ATTEMPTS: Final = 5
 # Si Groq pide esperar más, el límite agotado no es el de por minuto: no se espera.
 MAX_RETRY_WAIT_S: Final = 60.0
@@ -96,6 +98,7 @@ class ModelClient:
                     model=self.model,
                     messages=messages,
                     response_format=response_format,
+                    temperature=TEMPERATURE,
                 )
             except RETRYABLE_ERRORS as error:
                 wait_s = _retry_wait(error, attempt)

@@ -98,6 +98,19 @@ def test_extract_sends_schema_of_document_type(document_type):
     assert sent_format["schema"] == load_extraction_schema(document_type)
 
 
+def test_all_calls_send_temperature_zero():
+    requests = []
+    client = _client(
+        [_completion('{"document_type": "bill"}'), _completion('{"hospital": null}')],
+        requests,
+    )
+
+    client.classify(IMAGE_URL)
+    client.extract(DOCUMENT_TYPE_BILL, IMAGE_URL)
+
+    assert [request["temperature"] for request in requests] == [0, 0]
+
+
 def test_rate_limit_waits_retry_after_and_retries(sleeps):
     requests = []
     responses = [
