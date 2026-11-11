@@ -3,10 +3,14 @@
 import pytest
 
 from procesamiento_documental.prompts import (
+    ADDITIONAL_FIELD_RESPONSE_SCHEMA,
     CLASSIFICATION_SCHEMA,
     DOCUMENT_TYPES,
+    QUESTION_RESPONSE_SCHEMA,
+    build_additional_field_request,
     build_classification_request,
     build_extraction_request,
+    build_question_request,
 )
 
 IMAGE_URL = "data:image/jpeg;base64,AAAA"
@@ -36,3 +40,55 @@ def test_extraction_request_names_schema_after_document_type(document_type):
 def test_extraction_request_rejects_unknown_document_type(invalid_type):
     with pytest.raises(ValueError):
         build_extraction_request(invalid_type, IMAGE_URL, SAMPLE_SCHEMA)
+
+
+def test_question_request_uses_json_context_without_image():
+    context = {"entities": {"hospital": "Hospital Central"}}
+    history = [{"role": "user", "content": "What hospital?"}]
+
+    messages, response_format = build_question_request(
+        context, "What hospital?", history
+    )
+
+    assert messages[0]["role"] == "system"
+    assert "Hospital Central" in messages[1]["content"]
+    assert "What hospital?" in messages[1]["content"]
+    assert "data:image" not in messages[1]["content"]
+    assert response_format["json_schema"]["schema"] == QUESTION_RESPONSE_SCHEMA
+    assert response_format["json_schema"]["strict"] is True
+
+
+def test_question_request_uses_semantically_matching_additional_fields():
+    context = {
+        "entities": {},
+        "additional_fields": {"nombre del hospital": "Lilavati Hospital"},
+    }
+
+    messages, _ = build_question_request(context, "¿De qué hospital es este documento?")
+
+    assert (
+        '"additional_fields": {"nombre del hospital": "Lilavati Hospital"}'
+        in (messages[1]["content"])
+    )
+    assert "Search both" in messages[0]["content"]
+    assert "Lilavati Hospital" in messages[0]["content"]
+    assert "metadata.document_type" in messages[0]["content"]
+    assert "entities.financials.total_charges" in messages[0]["content"]
+
+
+def test_additional_field_request_includes_image_and_strict_response_schema():
+    messages, response_format = build_additional_field_request(
+        "bill", IMAGE_URL, "room number"
+    )
+
+    assert messages[1]["content"][1]["image_url"]["url"] == IMAGE_URL
+    assert '"room number"' in messages[1]["content"][0]["text"]
+    assert response_format["json_schema"]["schema"] == (
+        ADDITIONAL_FIELD_RESPONSE_SCHEMA
+    )
+    assert response_format["json_schema"]["strict"] is True
+
+
+def test_additional_field_request_rejects_unknown_document_type():
+    with pytest.raises(ValueError):
+        build_additional_field_request("invoice", IMAGE_URL, "room number")

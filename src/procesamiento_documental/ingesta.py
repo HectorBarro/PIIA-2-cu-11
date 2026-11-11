@@ -1,4 +1,4 @@
-"""Ingesta del dataset: imágenes JPEG y verdad de referencia de `data/raw/`."""
+"""Ingesta del dataset: imágenes de `data/raw/` y verdad de `data/processed/`."""
 
 import base64
 import csv
@@ -14,16 +14,25 @@ from procesamiento_documental.prompts import (
     DOCUMENT_TYPES,
 )
 
+<<<<<<< HEAD
 # Válido con el paquete instalado en modo editable (`pip install -e .`).
 DEFAULT_DATA_DIR: Final = Path(__file__).resolve().parents[2] / "data" / "raw"
 PROCESSED_DATA_DIR: Final = Path(__file__).resolve().parents[2] / "data" / "processed"
+=======
+# Válidos con el paquete instalado en modo editable (`pip install -e .`).
+_DATA_DIR: Final = Path(__file__).resolve().parents[2] / "data"
+DEFAULT_IMAGE_DIR: Final = _DATA_DIR / "raw"
+# Verdad de referencia sin los campos que no aparecen en las imágenes de cada tipo
+# (`Notebooks/limpieza_datos.ipynb`).
+DEFAULT_GROUND_TRUTH_DIR: Final = _DATA_DIR / "processed"
+>>>>>>> 66c6a13bb06f1e9fb2bf2bce6fdaa8e361ab1c76
 
 # Carpeta de imágenes y CSV de verdad de referencia de cada tipo documental.
 DATASET_LAYOUT: Final = {
-    DOCUMENT_TYPE_BILL: ("bills", "medical_bills_ground_truth.csv"),
+    DOCUMENT_TYPE_BILL: ("bills", "medical_bills_cleaned.csv"),
     DOCUMENT_TYPE_DISCHARGE_SUMMARY: (
         "discharge_summaries",
-        "discharge_summaries_ground_truth.csv",
+        "discharge_summaries_cleaned.csv",
     ),
 }
 
@@ -44,17 +53,25 @@ class Document:
         return self.image_path.name
 
 
-def load_dataset(data_dir: Path = DEFAULT_DATA_DIR) -> list[Document]:
+def load_dataset(
+    image_dir: Path = DEFAULT_IMAGE_DIR,
+    ground_truth_dir: Path = DEFAULT_GROUND_TRUTH_DIR,
+) -> list[Document]:
     """Lee los CSV de verdad de referencia y enlaza cada fila con su imagen.
+
+    `image_dir` contiene una carpeta de imágenes por tipo y `ground_truth_dir`, un
+    CSV por tipo.
 
     Devuelve primero las facturas y después los informes de alta, en el orden de
     los CSV. Falla si a una fila le falta la imagen, si su tipo no es el de su CSV
     o si su JSON no es un objeto.
     """
     documents = []
-    for document_type, (image_dir, csv_name) in DATASET_LAYOUT.items():
+    for document_type, (image_folder, csv_name) in DATASET_LAYOUT.items():
         documents.extend(
-            _load_ground_truth(data_dir / csv_name, data_dir / image_dir, document_type)
+            _load_ground_truth(
+                ground_truth_dir / csv_name, image_dir / image_folder, document_type
+            )
         )
     return documents
 

@@ -20,7 +20,7 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\nfake-png"
 
 
 def _write_dataset(data_dir, per_type=3, rows_override=None):
-    """Crea imágenes y CSV con la estructura de `data/raw/Data/`."""
+    """Crea en un mismo directorio las carpetas de imágenes y los CSV de referencia."""
     for document_type, (image_dir, csv_name) in DATASET_LAYOUT.items():
         (data_dir / image_dir).mkdir(parents=True)
         rows = []
@@ -39,7 +39,7 @@ def _write_dataset(data_dir, per_type=3, rows_override=None):
 def test_load_dataset_links_rows_with_images(tmp_path):
     _write_dataset(tmp_path)
 
-    documents = load_dataset(tmp_path)
+    documents = load_dataset(tmp_path, tmp_path)
 
     assert [doc.document_type for doc in documents] == [
         doc_type for doc_type in DOCUMENT_TYPES for _ in range(3)
@@ -54,7 +54,7 @@ def test_load_dataset_reads_multiline_json(tmp_path):
     rows = [["bill_0.jpg", "bill", json.dumps({"a": {"b": 1}}, indent=2)]]
     _write_dataset(tmp_path, per_type=1, rows_override={DOCUMENT_TYPE_BILL: rows})
 
-    assert load_dataset(tmp_path)[0].ground_truth == {"a": {"b": 1}}
+    assert load_dataset(tmp_path, tmp_path)[0].ground_truth == {"a": {"b": 1}}
 
 
 def test_load_dataset_rejects_missing_image(tmp_path):
@@ -62,7 +62,7 @@ def test_load_dataset_rejects_missing_image(tmp_path):
     _write_dataset(tmp_path, rows_override={DOCUMENT_TYPE_BILL: rows})
 
     with pytest.raises(FileNotFoundError):
-        load_dataset(tmp_path)
+        load_dataset(tmp_path, tmp_path)
 
 
 def test_evaluation_uses_cleaned_references(tmp_path):
@@ -98,12 +98,12 @@ def test_load_dataset_rejects_inconsistent_rows(tmp_path, row):
     _write_dataset(tmp_path, rows_override={DOCUMENT_TYPE_BILL: [row]})
 
     with pytest.raises(ValueError):
-        load_dataset(tmp_path)
+        load_dataset(tmp_path, tmp_path)
 
 
 def test_sample_documents_is_balanced_and_reproducible(tmp_path):
     _write_dataset(tmp_path, per_type=10)
-    documents = load_dataset(tmp_path)
+    documents = load_dataset(tmp_path, tmp_path)
 
     sample = sample_documents(documents, 4, seed=42)
 
@@ -117,7 +117,7 @@ def test_sample_documents_rejects_sample_larger_than_dataset(tmp_path):
     _write_dataset(tmp_path, per_type=2)
 
     with pytest.raises(ValueError):
-        sample_documents(load_dataset(tmp_path), 3, seed=42)
+        sample_documents(load_dataset(tmp_path, tmp_path), 3, seed=42)
 
 
 def test_image_to_data_url_encodes_jpeg():

@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app ya llama a Groq. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Se repetirá con los esquemas revisados antes de confirmar o descartar el modelo.
+> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app ya llama a Groq. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Los esquemas ya están revisados: falta repetir la prueba con ellos antes de confirmar o descartar el modelo.
 
 ## Qué es
 
@@ -59,14 +59,12 @@ Pablo Hervada Presedo · pablo.hervada@sdggroup.com
 
 | Tipo | Imágenes | Carpeta | Verdad de referencia |
 |---|---|---|---|
-| Factura médica (`bill`) | 500 | `data/raw/bills/` | `data/processed/medical_bills_cleaned.csv` |
-| Informe de alta (`discharge_summary`) | 500 | `data/raw/discharge_summaries/` | `data/processed/discharge_summaries_cleaned.csv` |
+| Factura médica (`bill`) | 500 | `data/raw/Data/bills/` | `data/raw/Data/medical_bills_ground_truth.csv` |
+| Informe de alta (`discharge_summary`) | 500 | `data/raw/Data/discharge_summaries/` | `data/raw/Data/discharge_summaries_ground_truth.csv` |
 
 Origen: [Noisy Medical Document Images (Kaggle)](https://www.kaggle.com/datasets/devp1866/noisy-medical-document-images-ocr).
 
-Los CSV originales están en `data/raw/`. Para evaluar se usan los CSV depurados:
-un valor no nulo de referencia que falte en la extracción cuenta como error.
-La dificultad de lectura y la visibilidad de los datos requieren revisión humana.
+La verdad de referencia incluye valores que no aparecen en todas las imágenes (por ejemplo, `medications` en las facturas). Cómo puntuarlos en la evaluación está pendiente de un ADR.
 
 ## Tecnologías
 
@@ -83,7 +81,7 @@ La dificultad de lectura y la visibilidad de los datos requieren revisión human
 
   La prueba quedó **incompleta**: las 14 últimas imágenes, todas informes de alta, no llegaron al modelo porque se agotó el límite diario de Groq (200 000 tokens al día en el nivel `on_demand`). El script las cuenta como errores, así que su resumen dice 26/40 en clasificación y 14/40 en JSON válidos. El incumplimiento no depende de ellas: Groq rechazó 12 extracciones con un 400 `json_validate_failed`, y con 12 fallos el máximo alcanzable es 28 de 40 JSON válidos, por debajo de los 36 del umbral. El coste es una cota inferior, porque las llamadas rechazadas no informan de sus tokens.
 
-  **El resultado no es definitivo.** La prueba usó los esquemas anteriores a su revisión. La prueba debe repetirse completa con los esquemas revisados y con la cuota diaria sin gastar; el modelo se confirmará o se descartará con esas cifras.
+  **El resultado no es definitivo.** La prueba usó los esquemas de extracción actuales, que incluyen campos de la verdad de referencia que no aparecen en las imágenes. Esos esquemas se están revisando para quitarlos, y un esquema distinto puede cambiar la tasa de rechazos. La prueba se repetirá completa con los esquemas revisados y con la cuota diaria sin gastar; el modelo se confirmará o se descartará con esas cifras.
 - Ruff como linter y formateador ([ADR](decisions/linter-ruff.md)), y pytest para las pruebas.
 
 ## Estructura del repositorio
@@ -123,7 +121,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
 
-Por escribir: preguntas sobre el documento (semana 4).
+Por escribir: preguntas sobre el documento (semana 4) y evaluación de la precisión (semana 5; antes hace falta el ADR sobre los campos no observables).
 
 ## Instalación y uso
 
@@ -149,7 +147,7 @@ GROQ_MODEL=qwen/qwen3.8-27b
 Cada documento se procesa con **dos llamadas** consecutivas a Groq, con la misma imagen:
 
 1. **Clasificación:** el modelo devuelve `{"document_type": ...}` con `bill` o `discharge_summary`. Si la respuesta no es válida, no se hace la extracción.
-2. **Extracción:** con el esquema del tipo devuelto, el modelo devuelve las entidades en JSON. Se mantienen todas las claves del esquema; los datos no visibles o ilegibles van como `null`.
+2. **Extracción:** con el esquema del tipo devuelto, el modelo devuelve las entidades en JSON. Cada tipo tiene su propio esquema, con campos distintos. Se mantienen todas las claves del esquema; los datos no visibles o ilegibles van como `null`.
 
 Las dos llamadas piden salida estructurada con `response_format` de tipo `json_schema` en modo estricto.
 
@@ -157,7 +155,7 @@ Las dos llamadas piden salida estructurada con `response_format` de tipo `json_s
 
 | Módulo | Qué hace |
 |---|---|
-| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia y enlaza cada fila con su imagen; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica imágenes JPEG o PNG para enviarlas a Groq. |
+| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia limpia de `data/processed/` y enlaza cada fila con su imagen de `data/raw/`; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica imágenes JPEG o PNG para enviarlas a Groq. |
 | `prompts.py` | Prompts, tipos documentales y esquema de clasificación. Construye los mensajes multimodales y el `response_format` de cada llamada. |
 | `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`, que guarda el texto rechazado si Groq lo envía (`failed_generation`). |
 | `validacion.py` | `validate_extraction()` comprueba el JSON de extracción contra el esquema de su tipo, formatos incluidos, y lista las rutas de los campos ausentes (`null` o lista vacía). Solo informa: no corrige el JSON, y una respuesta mala del modelo no lanza excepciones. |
@@ -213,9 +211,10 @@ La interfaz permite elegir primero la categoría (`bills` o
 `discharge_summaries`) y después una imagen de esa carpeta, o subir documentos
 propios. También permite inspeccionar la imagen, editar la tabla de entidades y
 descargar los resultados en JSON o CSV. La clasificación y los campos extraídos
-se procesan con Groq y aparecen en la interfaz. Las bounding boxes y las
-respuestas a preguntas quedan pendientes; la interfaz no genera resultados de
-ejemplo.
+se procesan con Groq y aparecen en la interfaz. La pestaña «Consulta al
+documento» permite conversar sobre el JSON procesado y solicitar campos
+adicionales visibles en la imagen. Las bounding boxes siguen pendientes; la
+interfaz no genera resultados de ejemplo.
 
 La pestaña **Reporte de métricas** resume los 1000 documentos del dataset, indica
 cuántos se han procesado en la sesión y muestra clasificación, confianza y
@@ -227,39 +226,45 @@ documentos en lote automáticamente.
 
 #### Integración frontend-backend
 
-La interfaz contempla **2 puntos de integración**. Son funciones
+La interfaz contempla **3 funciones de integración**. Son funciones
 de Python en `src/procesamiento_documental/integraciones.py`; no hace falta crear
-dos servidores o dos APIs independientes. El backend puede implementar ambas
-funciones usando los módulos del proyecto, Groq u otros servicios:
+tres servidores o APIs independientes. Las funciones usan el cliente existente
+de Groq:
 
 | Punto de integración | Entrada del frontend | Respuesta que espera la interfaz | Uso |
 |---|---|---|---|
-| `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, confianza, duración y, opcionalmente, imagen anotada. |
-| `responder_pregunta(imagen, pregunta, resultado)` | Bytes de la imagen, texto de la pregunta y resultado del procesamiento (o `None`) | Texto de respuesta | Consulta en lenguaje natural sobre el documento. |
+| `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, duración y campos adicionales vacíos. |
+| `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Responde solo con datos del resultado y devuelve evidencias de entidades, campos adicionales o metadatos. |
+| `extraer_campo_adicional(imagen, nombre_campo, resultado)` | Bytes de la imagen, nombre del campo y resultado procesado | Objeto con el campo y su valor | Busca un dato visible en la imagen y lo conserva separado del esquema original. |
 
 El contrato de `ResultadoProcesamiento` incluye `document_type` (`bill` o
 `discharge_summary`), `classification_confidence` (0–1 o `None`),
 `processing_seconds` (o `None`), `entities` (objeto con el esquema documental
-correspondiente) y `annotated_image` (bytes de imagen anotada o `None`). Para
-mostrar bounding boxes, el backend puede devolver la imagen ya anotada en ese
-campo; la interfaz todavía no consume coordenadas de cajas como estructura
-separada.
+correspondiente), `additional_fields` (objeto independiente con campos
+solicitados bajo demanda) y `annotated_image` (bytes de imagen anotada o
+`None`). Los campos adicionales no modifican ni invalidan `entities`.
 
-Las métricas agregadas del reporte **no requieren un tercer servicio**: la app
+La descarga JSON incluye `document_type`, `entities` y `additional_fields` por
+separado, para preservar la estructura del esquema inicial y no perder los
+valores extraídos bajo demanda.
+
+Las métricas agregadas del reporte **no requieren un servicio independiente**: la app
 las calcula con los resultados de procesamiento de la sesión y compara contra
 las etiquetas de las carpetas y los CSV locales de referencia. La navegación
 por las imágenes, la carga de ficheros, la edición y la exportación también son
-funcionalidades del frontend. Actualmente los resultados solo se conservan en
-la sesión activa de Streamlit; si se necesita historial entre sesiones o
-usuarios, habría que añadir persistencia (por ejemplo, una base de datos), que
-no forma parte de estos dos puntos mínimos.
+funcionalidades del frontend. Los resultados y las conversaciones se conservan
+solo en la sesión activa de Streamlit; el historial está separado por documento
+y no persiste al cerrar la sesión.
 
 `procesar_documento()` está conectado: codifica la imagen, ejecuta la
 clasificación y la extracción de Groq y devuelve el tipo predicho, las entidades
 y el tiempo total de procesamiento. Groq no proporciona confianza de
 clasificación, por lo que ese campo queda vacío. Los errores se muestran en la
-interfaz con la etapa que ha fallado. `responder_pregunta()` sigue lanzando
-`IntegracionPendienteError` hasta que se implemente esa funcionalidad.
+interfaz con la etapa que ha fallado. `responder_pregunta()` envía al modelo el
+resultado JSON (no la imagen), valida que las referencias citadas existan en sus
+entidades, campos adicionales o metadatos, y rechaza preguntas ajenas al
+documento. `extraer_campo_adicional()` sí envía la imagen para localizar el
+campo solicitado; si no está visible, muestra un error.
 
 Lanza la aplicación desde la raíz del repositorio:
 

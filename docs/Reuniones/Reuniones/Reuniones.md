@@ -25,3 +25,7 @@
 - Refinar diseños
 - Prueba de carga de documentos
 - Podemos ampliar con lo que pone en la planificación
+# 06-11-2026
+- Quitar lo del tipo de documento de la izquierda
+- Modularizar el código
+- Para saber como cambiar algo, tenemos que antes que pillar un dataset de juguete, probarlo y ver por donde rompe

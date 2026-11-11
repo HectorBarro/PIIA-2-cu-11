@@ -1,5 +1,6 @@
 """Interfaz Streamlit para inspeccionar documentos y sus resultados."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -10,13 +11,18 @@ from dotenv import load_dotenv
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
     IntegracionPendienteError,
+    extraer_campo_adicional,
     procesar_documento,
     responder_pregunta,
 )
 from procesamiento_documental.metricas import compare_extraction
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "raw"
+<<<<<<< HEAD
 REFERENCE_DIR = DATA_DIR.parent / "processed"
+=======
+GROUND_TRUTH_DIR = Path(__file__).resolve().parents[1] / "data" / "processed"
+>>>>>>> 66c6a13bb06f1e9fb2bf2bce6fdaa8e361ab1c76
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 DOCUMENT_DIRECTORIES = {
     "Factura médica": DATA_DIR / "bills",
@@ -64,8 +70,13 @@ def _document_files(category: str) -> list[Path]:
 def _ground_truth() -> dict[str, dict[str, object]]:
     reference_data = {}
     source_files = {
+<<<<<<< HEAD
         "bill": REFERENCE_DIR / "medical_bills_cleaned.csv",
         "discharge_summary": REFERENCE_DIR / "discharge_summaries_cleaned.csv",
+=======
+        "bill": GROUND_TRUTH_DIR / "medical_bills_cleaned.csv",
+        "discharge_summary": GROUND_TRUTH_DIR / "discharge_summaries_cleaned.csv",
+>>>>>>> 66c6a13bb06f1e9fb2bf2bce6fdaa8e361ab1c76
     }
     for document_type, csv_path in source_files.items():
         if not csv_path.exists():
@@ -197,9 +208,10 @@ with st.sidebar:
                 format_func=lambda index: uploaded_documents[index].name,
             )
             selected_upload = uploaded_documents[selected_index]
-            document_key = f"upload:{selected_index}:{selected_upload.name}"
             document_name = selected_upload.name
             image_bytes = selected_upload.getvalue()
+            image_hash = hashlib.sha256(image_bytes).hexdigest()
+            document_key = f"upload:{image_hash}:{document_name}"
 
     st.divider()
     st.subheader("Métricas")
@@ -279,8 +291,13 @@ with document_tab:
                 except (TypeError, ValueError, json.JSONDecodeError) as error:
                     st.error(f"No se pueden guardar los cambios: {error}")
                 else:
+                    document_json = {
+                        "document_type": result.get("document_type"),
+                        "entities": edited_entities,
+                        "additional_fields": result.get("additional_fields", {}),
+                    }
                     json_bytes = json.dumps(
-                        edited_entities, ensure_ascii=False, indent=2
+                        document_json, ensure_ascii=False, indent=2
                     ).encode("utf-8")
                     csv_bytes = edited_data.to_csv(index=False).encode("utf-8-sig")
                     download_json, download_csv = st.columns(2)
@@ -339,31 +356,105 @@ with document_tab:
                 st.caption("Pulsa el botón para clasificar y extraer los datos.")
 
 with chat_tab:
-    st.subheader("Pregunta sobre el documento")
-    st.markdown(
-        """
-        <div style="background:white;border:1px solid #e3e9e8;border-radius:12px;
-        padding:24px;min-height:150px">
-        La respuesta del asistente aparecerá aquí cuando se conecte el servicio LLM.
-        </div>
-        """,
-        unsafe_allow_html=True,
+    st.subheader("Consulta al documento")
+    has_processed_document = (
+        document_key is not None
+        and image_bytes is not None
+        and isinstance(current_result, dict)
+        and isinstance(current_result.get("entities"), dict)
     )
+    if not has_processed_document:
+        st.info("Procesa correctamente el documento para habilitar las consultas.")
+
+    if has_processed_document:
+        additional_fields = current_result.get("additional_fields", {})
+        if isinstance(additional_fields, dict) and additional_fields:
+            st.markdown("#### Campos adicionales extraídos")
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {"Campo": field, "Valor": value}
+                        for field, value in additional_fields.items()
+                    ]
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+
+        with st.form(key=f"additional_field_form_{document_key}"):
+            field_name = st.text_input(
+                "Solicitar un campo adicional",
+                placeholder="Pregunta algo",
+                disabled=not has_processed_document,
+            )
+            extract_field = st.form_submit_button(
+                "Extraer campo de la imagen",
+                disabled=not has_processed_document,
+            )
+        if extract_field:
+            try:
+                with st.spinner("Buscando el campo en la imagen..."):
+                    extracted_field = extraer_campo_adicional(
+                        image_bytes, field_name, current_result
+                    )
+            except ErrorProcesamiento as error:
+                st.error(str(error))
+            else:
+                stored_result = st.session_state["document_results"][document_key]
+                stored_fields = stored_result.setdefault("additional_fields", {})
+                stored_fields.update(extracted_field)
+                st.rerun()
+
+    chat_histories = st.session_state.setdefault("chat_histories", {})
+    history = (
+        chat_histories.setdefault(document_key, []) if document_key is not None else []
+    )
+    for message in history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+            evidence = message.get("evidence", [])
+            if evidence:
+                st.caption("Campos que respaldan la respuesta:")
+                st.code(
+                    json.dumps(evidence, ensure_ascii=False, indent=2),
+                    language="json",
+                )
+
     question = st.chat_input(
         "Escribe una pregunta sobre el documento seleccionado…",
-        disabled=image_bytes is None,
+        disabled=not has_processed_document,
     )
-    if question:
+    if question and has_processed_document:
+        history.append({"role": "user", "content": question})
+        with st.chat_message("user"):
+            st.markdown(question)
         try:
-            answer = responder_pregunta(
-                image_bytes,
-                question,
-                current_result if isinstance(current_result, dict) else None,
-            )
+            with st.spinner("Consultando los datos del documento..."):
+                answer = responder_pregunta(
+                    question,
+                    current_result,
+                    [
+                        {
+                            key: value
+                            for key, value in message.items()
+                            if key in {"role", "content", "evidence"}
+                        }
+                        for message in history[:-1]
+                    ],
+                )
+        except ErrorProcesamiento as error:
+            st.error(str(error))
         except IntegracionPendienteError as error:
             st.info(str(error))
         else:
-            st.markdown(answer)
+            history.append(
+                {
+                    "role": "assistant",
+                    "content": answer["answer"],
+                    "evidence": answer["evidence"],
+                }
+            )
+            st.rerun()
 
 with report_tab:
     st.subheader("Reporte global de métricas")
