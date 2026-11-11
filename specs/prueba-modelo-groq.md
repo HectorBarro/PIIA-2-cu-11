@@ -29,8 +29,8 @@ El modelo candidato (`qwen/qwen3.8-27b`) está en *preview* y solo se ha probado
 - Si la clasificación falla (error de la API o tipo inválido), no se hace la extracción y la fila queda marcada con el error.
 - Un error en una imagen no detiene el script: se anota en su fila y se sigue con la siguiente. Solo se detiene si faltan las variables de entorno.
 - El precio por millón de tokens de entrada y de salida, en USD, se pasa como argumento (`--precio-entrada`, `--precio-salida`), porque depende del modelo y Groq lo cambia.
-- Solo lee de `data/raw/`.
-- Queda fuera comparar los valores extraídos con la verdad de referencia: depende de cómo se puntúen los campos que no aparecen en la imagen, que se decidirá en un ADR aparte.
+- Solo lee de `data/raw/` (imágenes) y de `data/processed/` (verdad de referencia).
+- Queda fuera comparar los valores extraídos con la verdad de referencia: lo hará la spec de evaluación.
 
 ## Criterios de aceptación
 - `_client()` y `_completion()` pasan de `tests/test_cliente.py` a `tests/conftest.py`, y los dos ficheros de test los usan desde ahí.

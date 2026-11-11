@@ -10,11 +10,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "name": { "type": ["string", "null"] },
-        "address": { "type": ["string", "null"] },
-        "npi": { "type": ["string", "null"] }
+        "name": { "type": ["string", "null"] }
       },
-      "required": ["name", "address", "npi"]
+      "required": ["name"]
     },
     "patient": {
       "type": "object",
@@ -38,31 +36,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "desc": { "type": ["string", "null"] },
-          "cpt": { "type": ["string", "null"] },
-          "price": { "type": ["number", "null"] }
+          "desc": { "type": ["string", "null"] }
         },
-        "required": ["desc", "cpt", "price"]
+        "required": ["desc"]
       }
     },
     "medications": {
       "type": ["array", "null"],
       "items": { "type": ["string", "null"] }
-    },
-    "insurance": { "type": ["string", "null"] },
-    "financials": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "total_charges": { "type": ["number", "null"] },
-        "insurance_adjustment": { "type": ["number", "null"] },
-        "patient_responsibility": { "type": ["number", "null"] }
-      },
-      "required": [
-        "total_charges",
-        "insurance_adjustment",
-        "patient_responsibility"
-      ]
     }
   },
   "required": [
@@ -72,8 +53,6 @@
     "icd_10",
     "hospital_course",
     "procedures",
-    "medications",
-    "insurance",
-    "financials"
+    "medications"
   ]
 }

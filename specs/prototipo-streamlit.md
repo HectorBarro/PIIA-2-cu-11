@@ -37,7 +37,7 @@ Desaparecen `classification_confidence`, porque el modelo no devuelve ninguna co
    - el tipo de documento predicho;
    - si el JSON es válido (`st.success`) o no (`st.warning`, con los errores de la validación);
    - la lista de campos ausentes;
-   - tres tablas de solo lectura (`st.dataframe`): campos (`campo`, `valor`), procedimientos (`desc`, `cpt`, `price`) y medicamentos (`medicamento`);
+   - las tablas de solo lectura (`st.dataframe`) del tipo de documento: campos (`campo`, `valor`), procedimientos (`desc`, `cpt` y `price` en las facturas; solo `desc` en los informes de alta) y, solo en los informes de alta, medicamentos (`medicamento`);
    - la latencia y los tokens de cada llamada;
    - el JSON en bruto, dentro de un `st.expander`.
 6. **Editor y descargas:** se retiran de la pestaña «Documento» el `st.data_editor` actual, sus dos botones de descarga y las funciones `_value_from_editor()` y `_edited_entities()`. Los sustituye `specs/edicion-exportacion.md`.
@@ -49,7 +49,7 @@ Desaparecen `classification_confidence`, porque el modelo no devuelve ninguna co
 8. **Pestaña «Consulta al documento»:** no cambia.
 
 ### Conversión a tablas
-La conversión del JSON a tablas vive en `src/procesamiento_documental/tablas.py`, en una función `entities_to_tables(data: dict) -> dict[str, pandas.DataFrame]` que devuelve las tablas `campos`, `procedimientos` y `medicamentos`, y sustituye a `_flatten_entities()`. La de campos tiene una fila por cada valor que no está en `procedures` ni en `medications`, con la misma notación de ruta que `missing_fields` (`patient.name`, `financials.total_charges`). Los campos `null` también tienen fila, con el valor vacío, para que la edición de `specs/edicion-exportacion.md` pueda rellenarlos. Las otras dos tienen una fila por elemento de su lista.
+La conversión del JSON a tablas vive en `src/procesamiento_documental/tablas.py`, en una función `entities_to_tables(data: dict) -> dict[str, pandas.DataFrame]` que devuelve las tablas `campos`, `procedimientos` y, si el JSON tiene la clave `medications`, `medicamentos`, y sustituye a `_flatten_entities()`. Las columnas de `procedimientos` son las claves que el esquema del tipo da a cada procedimiento. La de campos tiene una fila por cada valor que no está en `procedures` ni en `medications`, con la misma notación de ruta que `missing_fields` (`patient.name`, `financials.total_charges`). Los campos `null` también tienen fila, con el valor vacío, para que la edición de `specs/edicion-exportacion.md` pueda rellenarlos. Las otras tienen una fila por elemento de su lista.
 
 Si `entities` es `None`, no se muestran tablas: solo los errores y, si lo hay, el JSON en bruto. Si `entities` es un objeto pero no cumple el esquema, las tablas se muestran igual, junto con los errores. La edición y la exportación de `specs/edicion-exportacion.md` reutilizarán esta función.
 
@@ -69,7 +69,7 @@ Es uno de los objetivos impuestos: crear la interfaz principal, el componente de
 
 ## Criterios de aceptación
 - `python -m streamlit run src/app.py` arranca la app sin errores en la consola.
-- `tests/test_tablas.py` comprueba, sin red, que `entities_to_tables()` con una factura de ejemplo de 3 procedimientos y 2 medicamentos devuelve 3 filas en `procedimientos`, 2 en `medicamentos`, y una tabla `campos` que incluye `patient.name` y `financials.total_charges` pero ninguna fila de `procedures` ni de `medications`. Con `procedures: null`, la tabla de procedimientos está vacía y conserva sus tres columnas.
+- `tests/test_tablas.py` comprueba, sin red, que `entities_to_tables()` con una factura de ejemplo de 3 procedimientos devuelve 3 filas en `procedimientos`, ninguna tabla `medicamentos`, y una tabla `campos` que incluye `patient.name` y `financials.total_charges` pero ninguna fila de `procedures`. Con un informe de alta de ejemplo de 2 procedimientos y 2 medicamentos devuelve 2 filas en cada tabla, y `procedimientos` solo tiene la columna `desc`. Con `procedures: null` en la factura, la tabla de procedimientos está vacía y conserva sus tres columnas.
 - `tests/test_ingesta.py` comprueba que `is_jpeg()` acepta los bytes de un JPEG y rechaza los de un PNG y un fichero vacío.
 - `tests/test_integraciones.py` comprueba, sin red y con el transporte simulado de `tests/conftest.py`, que `procesar_documento()`:
   - con una extracción correcta devuelve el tipo, las entidades, la validación y `processing_seconds` igual a la suma de las dos latencias;
@@ -79,7 +79,7 @@ Es uno de los objetivos impuestos: crear la interfaz principal, el componente de
 - `src/app.py` no contiene `import groq` ni `import jsonschema`, ni las funciones que esta spec retira (comprobable con una búsqueda en el fichero).
 - Prueba manual con la API real, anotada en el PR:
   - con `med_doc_bill_100001_noisy.jpg`, elegida en el dataset local, la app muestra el tipo `bill`, el hospital «Lilavati Hospital», el nombre de paciente «Amit Singh» y 5 procedimientos;
-  - con cualquier informe de `data/raw/Data/discharge_summaries/`, muestra el tipo `discharge_summary` y una fila `hospital_course` en la tabla de campos;
+  - con cualquier informe de `data/raw/discharge_summaries/`, muestra el tipo `discharge_summary` y una fila `hospital_course` en la tabla de campos;
   - con `GROQ_MODEL` apuntando a un modelo que no existe, la app muestra el error con la etapa «clasificación» y sin traza de Python;
   - un fichero PNG renombrado a `.jpg` y subido a la app muestra el `st.error` de «no es un JPEG».
 - `README.md` actualiza el estado del proyecto, que dice que la app no existe, y la sección «Interfaz Streamlit», con el nuevo `ResultadoProcesamiento` y sin las funciones retiradas. `ARCHITECTURE.md` nombra la app como `src/app.py`.

@@ -16,7 +16,8 @@ from procesamiento_documental.integraciones import (
     responder_pregunta,
 )
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "Data"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "raw"
+GROUND_TRUTH_DIR = Path(__file__).resolve().parents[1] / "data" / "processed"
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 DOCUMENT_DIRECTORIES = {
     "Factura médica": DATA_DIR / "bills",
@@ -64,8 +65,8 @@ def _document_files(category: str) -> list[Path]:
 def _ground_truth() -> dict[str, dict[str, object]]:
     reference_data = {}
     source_files = {
-        "bill": DATA_DIR / "medical_bills_ground_truth.csv",
-        "discharge_summary": DATA_DIR / "discharge_summaries_ground_truth.csv",
+        "bill": GROUND_TRUTH_DIR / "medical_bills_cleaned.csv",
+        "discharge_summary": GROUND_TRUTH_DIR / "discharge_summaries_cleaned.csv",
     }
     for document_type, csv_path in source_files.items():
         if not csv_path.exists():

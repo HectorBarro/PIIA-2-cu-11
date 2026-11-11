@@ -44,10 +44,6 @@
         "required": ["desc", "cpt", "price"]
       }
     },
-    "medications": {
-      "type": ["array", "null"],
-      "items": { "type": ["string", "null"] }
-    },
     "insurance": { "type": ["string", "null"] },
     "financials": {
       "type": "object",
@@ -70,7 +66,6 @@
     "diagnosis",
     "icd_10",
     "procedures",
-    "medications",
     "insurance",
     "financials"
   ]

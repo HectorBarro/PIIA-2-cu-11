@@ -25,7 +25,6 @@ def _bill():
             {"desc": "Appendectomy", "cpt": "0260", "price": 1200.5},
             {"desc": "Blood test", "cpt": "80050", "price": 80},
         ],
-        "medications": ["Ibuprofen 400 mg"],
         "insurance": "Acme Health",
         "financials": {
             "total_charges": 1280.5,
@@ -36,7 +35,19 @@ def _bill():
 
 
 def _discharge_summary():
-    return {**_bill(), "hospital_course": "Uneventful recovery."}
+    return {
+        "hospital": {"name": "General Hospital"},
+        "patient": {"name": "Jane Doe", "dob": "1978-11-03", "mrn": "MRN-1"},
+        "diagnosis": "Appendicitis",
+        "icd_10": "K35.80",
+        "hospital_course": "Uneventful recovery.",
+        "procedures": [{"desc": "Appendectomy"}, {"desc": "Blood test"}],
+        "medications": ["Ibuprofen 400 mg"],
+    }
+
+
+def _validate_discharge_summary(data):
+    return validate_extraction(DOCUMENT_TYPE_DISCHARGE_SUMMARY, json.dumps(data))
 
 
 def _validate_bill(data):
@@ -134,20 +145,20 @@ def test_date_outside_iso_format_is_invalid(dob):
 def test_null_and_empty_list_are_missing_but_valid():
     data = _bill()
     data["patient"]["dob"] = None
-    data["medications"] = []
+    data["procedures"] = []
 
     result = _validate_bill(data)
 
     assert result.is_valid
     assert result.errors == []
-    assert result.missing_fields == ["patient.dob", "medications"]
+    assert result.missing_fields == ["patient.dob", "procedures"]
 
 
 def test_null_item_of_a_list_is_missing():
-    data = _bill()
+    data = _discharge_summary()
     data["medications"] = [None, "Ibuprofen 400 mg"]
 
-    assert _validate_bill(data).missing_fields == ["medications[0]"]
+    assert _validate_discharge_summary(data).missing_fields == ["medications[0]"]
 
 
 def test_missing_fields_are_listed_even_if_invalid():
@@ -207,30 +218,43 @@ def test_degenerate_output_does_not_raise(content):
 
 
 def test_discharge_summary_without_hospital_course_is_invalid():
-    result = validate_extraction(DOCUMENT_TYPE_DISCHARGE_SUMMARY, json.dumps(_bill()))
+    data = _discharge_summary()
+    del data["hospital_course"]
+
+    result = _validate_discharge_summary(data)
 
     assert not result.is_valid
     assert result.errors[0].startswith("hospital_course: ")
 
 
 def test_bill_with_hospital_course_is_invalid():
-    result = _validate_bill(_discharge_summary())
+    result = _validate_bill({**_bill(), "hospital_course": "Uneventful recovery."})
 
     assert not result.is_valid
     assert result.errors[0].startswith("hospital_course: ")
 
 
+def test_each_type_rejects_the_fields_of_the_other():
+    bill_errors = _validate_bill({**_bill(), "medications": []}).errors
+    summary_errors = _validate_discharge_summary(
+        {**_discharge_summary(), "insurance": "Acme Health"}
+    ).errors
+
+    assert [error.split(":")[0] for error in bill_errors] == ["medications"]
+    assert [error.split(":")[0] for error in summary_errors] == ["insurance"]
+
+
 def test_discharge_summary_lists_missing_fields_in_key_order():
     data = _discharge_summary()
-    data["hospital"]["npi"] = None
-    data["procedures"][1]["cpt"] = None
+    data["patient"]["mrn"] = None
+    data["procedures"][1]["desc"] = None
     data["medications"] = []
 
-    result = validate_extraction(DOCUMENT_TYPE_DISCHARGE_SUMMARY, json.dumps(data))
+    result = _validate_discharge_summary(data)
 
     assert result.is_valid
     assert result.missing_fields == [
-        "hospital.npi",
-        "procedures[1].cpt",
+        "patient.mrn",
+        "procedures[1].desc",
         "medications",
     ]
