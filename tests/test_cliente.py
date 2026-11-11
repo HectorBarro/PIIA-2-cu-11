@@ -59,7 +59,6 @@ def test_extract_sends_schema_of_document_type(document_type):
     assert sent_format["schema"] == load_extraction_schema(document_type)
 
 
-<<<<<<< HEAD
 def test_answer_question_sends_only_json_context():
     requests = []
     client = _client(
@@ -98,6 +97,7 @@ def test_extract_additional_field_sends_image_and_field_name():
         request["response_format"]["json_schema"]["name"]
         == "additional_field_extraction"
     )
+
 
 def test_all_calls_send_temperature_zero():
     requests = []

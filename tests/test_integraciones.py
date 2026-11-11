@@ -1,28 +1,38 @@
 """Pruebas de integración entre la interfaz y el cliente de Groq, sin red."""
 
+import json
+
+import httpx
 import pytest
+from conftest import _client, _completion
 
 from procesamiento_documental import integraciones
-from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
+from procesamiento_documental.cliente import ModelClient, ModelResponse
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
     procesar_documento,
 )
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0fake-jpeg"
+JPEG_DATA_URL = "data:image/jpeg;base64,/9j/4GZha2UtanBlZw=="
+BILL_CLASSIFICATION = '{"document_type": "bill"}'
+BILL = {
+    "hospital": {"name": "Lilavati Hospital", "address": None, "npi": None},
+    "patient": {"name": "Amit Singh", "dob": "1978-11-03", "mrn": None},
+    "diagnosis": None,
+    "icd_10": None,
+    "procedures": [{"desc": "IV Therapy", "cpt": "0260", "price": 243}],
+    "insurance": None,
+    "financials": {
+        "total_charges": 243,
+        "insurance_adjustment": None,
+        "patient_responsibility": None,
+    },
+}
 
 
 class FakeModelClient:
-    def __init__(
-        self,
-        *,
-        classification_error=None,
-        extraction_content=None,
-        question_content=None,
-        additional_field_content=None,
-    ):
-        self.classification_error = classification_error
-        self.extraction_content = extraction_content or '{"patient": {"name": "Ana"}}'
+    def __init__(self, *, question_content=None, additional_field_content=None):
         self.question_content = question_content or (
             '{"status":"answered","answer":"Hospital Central",'
             '"evidence":[{"source":"entities","field":"hospital"}]}'
@@ -31,16 +41,6 @@ class FakeModelClient:
             '{"found":true,"value":"Habitación 12"}'
         )
         self.calls = []
-
-    def classify(self, image_data_url):
-        self.calls.append(("classify", image_data_url))
-        if self.classification_error:
-            raise self.classification_error
-        return "bill", ModelResponse('{"document_type":"bill"}', 0.1, 10, 2, 1)
-
-    def extract(self, document_type, image_data_url):
-        self.calls.append(("extract", document_type, image_data_url))
-        return ModelResponse(self.extraction_content, 0.2, 20, 4, 1)
 
     def answer_question(self, context, question, history):
         self.calls.append(("answer_question", context, question, history))
@@ -53,62 +53,92 @@ class FakeModelClient:
         return ModelResponse(self.additional_field_content, 0.1, 10, 2, 1)
 
 
-def test_procesar_documento_clasifica_y_devuelve_entidades(monkeypatch):
-    client = FakeModelClient()
-    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+def test_procesar_documento_devuelve_tipo_entidades_y_validacion():
+    requests = []
+    client = _client(
+        [_completion(BILL_CLASSIFICATION), _completion(json.dumps(BILL))], requests
+    )
 
-    result = procesar_documento(JPEG_BYTES)
+    result = procesar_documento(client, JPEG_BYTES)
 
     assert result["document_type"] == "bill"
-    assert result["entities"] == {"patient": {"name": "Ana"}}
-    assert result["classification_confidence"] is None
-    assert result["processing_seconds"] >= 0
+    assert result["entities"] == BILL
+    assert result["validation"].is_valid
+    assert result["processing_seconds"] == (
+        result["classification"].latency_s + result["extraction"].latency_s
+    )
+    assert (result["error"], result["error_stage"]) == (None, None)
     assert result["additional_fields"] == {}
-    assert result["annotated_image"] is None
-    assert client.calls == [
-        ("classify", "data:image/jpeg;base64,/9j/4GZha2UtanBlZw=="),
-        (
-            "extract",
-            "bill",
-            "data:image/jpeg;base64,/9j/4GZha2UtanBlZw==",
-        ),
+    sent_images = [
+        request["messages"][1]["content"][1]["image_url"]["url"] for request in requests
     ]
+    assert sent_images == [JPEG_DATA_URL, JPEG_DATA_URL]
 
 
-def test_procesar_documento_indica_error_de_clasificacion(monkeypatch):
-    client = FakeModelClient(classification_error=ModelError("API no disponible"))
-    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+def test_procesar_documento_conserva_entidades_que_no_cumplen_el_esquema():
+    client = _client(
+        [_completion(BILL_CLASSIFICATION), _completion('{"hospital": null}')], []
+    )
 
-    with pytest.raises(ErrorProcesamiento, match="clasificación: API no disponible"):
-        procesar_documento(JPEG_BYTES)
+    result = procesar_documento(client, JPEG_BYTES)
 
-    assert [call[0] for call in client.calls] == ["classify"]
-
-
-@pytest.mark.parametrize("content", ["no es JSON", "[]"])
-def test_procesar_documento_rechaza_extraccion_que_no_es_objeto(monkeypatch, content):
-    client = FakeModelClient(extraction_content=content)
-    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
-
-    with pytest.raises(ErrorProcesamiento, match="extracción"):
-        procesar_documento(JPEG_BYTES)
+    assert result["entities"] == {"hospital": None}
+    assert not result["validation"].is_valid
+    assert result["error"] is None
 
 
-def test_procesar_documento_indica_configuracion_ausente(monkeypatch):
+def test_procesar_documento_indica_error_de_clasificacion():
+    requests = []
+    client = _client([_completion('{"document_type": "invoice"}')], requests)
+
+    result = procesar_documento(client, JPEG_BYTES)
+
+    assert result["document_type"] is None
+    assert result["entities"] is None
+    assert result["processing_seconds"] is None
+    assert result["error_stage"] == "classification"
+    assert len(requests) == 1
+
+
+def test_procesar_documento_indica_extraccion_rechazada_por_groq():
+    rejection = httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": "Generated JSON does not match the expected schema.",
+                "code": "json_validate_failed",
+                "failed_generation": "{",
+            }
+        },
+    )
+    client = _client([_completion(BILL_CLASSIFICATION), rejection], [])
+
+    result = procesar_documento(client, JPEG_BYTES)
+
+    assert result["document_type"] == "bill"
+    assert result["entities"] is None
+    assert result["processing_seconds"] is None
+    assert result["error_stage"] == "extraction"
+    assert "json_validate_failed" in result["error"]
+
+
+def test_procesar_documento_indica_formato_de_imagen_no_admitido():
+    client = _client([], [])
+
+    with pytest.raises(ErrorProcesamiento, match="imagen:.*JPEG o PNG"):
+        procesar_documento(client, b"not an image")
+
+
+def test_consulta_indica_configuracion_ausente(monkeypatch):
     def missing_configuration(cls):
         raise RuntimeError("Falta configurar GROQ_API_KEY.")
 
     monkeypatch.setattr(ModelClient, "from_env", classmethod(missing_configuration))
+    integraciones._model_client.cache_clear()
+    result = {"document_type": "bill", "entities": {}, "additional_fields": {}}
 
     with pytest.raises(ErrorProcesamiento, match="GROQ_API_KEY"):
-        procesar_documento(JPEG_BYTES)
-
-
-def test_procesar_documento_indica_formato_de_imagen_no_admitido(monkeypatch):
-    monkeypatch.setattr(integraciones, "_model_client", lambda: FakeModelClient())
-
-    with pytest.raises(ErrorProcesamiento, match="imagen:.*JPEG o PNG"):
-        procesar_documento(b"not an image")
+        integraciones.responder_pregunta("¿Qué hospital?", result)
 
 
 def test_responder_pregunta_verifica_y_devuelve_citas_del_json(monkeypatch):

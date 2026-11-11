@@ -2,23 +2,34 @@
 
 import json
 from functools import lru_cache
-from time import perf_counter
 from typing import Literal, TypedDict
 
-from procesamiento_documental.cliente import ModelClient, ModelError
+from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.ingesta import image_to_data_url
+from procesamiento_documental.pipeline import process_document
 from procesamiento_documental.prompts import DOCUMENT_TYPES
+from procesamiento_documental.validacion import ValidationResult
 
 
 class ResultadoProcesamiento(TypedDict):
-    """Resultado esperado por la interfaz para un documento procesado."""
+    """Resultado de procesar un documento, también cuando el modelo falla.
 
-    document_type: str
-    classification_confidence: float | None
+    `document_type` es `None` si falló la clasificación. `entities` es el JSON de
+    la extracción aunque no cumpla el esquema, o `None` si no hubo validación.
+    `processing_seconds` suma las latencias de las dos llamadas, o es `None` si
+    alguna falló. `additional_fields` guarda los campos pedidos bajo demanda,
+    separados del esquema.
+    """
+
+    document_type: str | None
     processing_seconds: float | None
-    entities: dict[str, object]
+    entities: dict[str, object] | None
+    validation: ValidationResult | None
+    classification: ModelResponse | None
+    extraction: ModelResponse | None
+    error: str | None
+    error_stage: str | None
     additional_fields: dict[str, object]
-    annotated_image: bytes | None
 
 
 class EvidenciaPregunta(TypedDict):
@@ -68,41 +79,34 @@ def _model_client() -> ModelClient:
         raise ErrorProcesamiento("configuración", str(error)) from error
 
 
-def procesar_documento(imagen: bytes) -> ResultadoProcesamiento:
-    """Clasifica la imagen y extrae sus entidades con el modelo configurado."""
+def procesar_documento(client: ModelClient, imagen: bytes) -> ResultadoProcesamiento:
+    """Clasifica la imagen, extrae sus entidades y valida el JSON.
+
+    Un fallo del modelo no lanza excepción: queda en `error` y `error_stage`
+    (`classification` o `extraction`). Solo una imagen que no es JPEG ni PNG lanza
+    `ErrorProcesamiento`.
+    """
     try:
         image_data_url = image_to_data_url(imagen)
     except ValueError as error:
         raise ErrorProcesamiento("imagen", str(error)) from error
 
-    client = _model_client()
-    started_at = perf_counter()
-    try:
-        document_type, _ = client.classify(image_data_url)
-    except ModelError as error:
-        raise ErrorProcesamiento("clasificación", str(error)) from error
-
-    try:
-        extraction = client.extract(document_type, image_data_url)
-    except ModelError as error:
-        raise ErrorProcesamiento("extracción", str(error)) from error
-
-    try:
-        entities = json.loads(extraction.content)
-    except json.JSONDecodeError as error:
-        raise ErrorProcesamiento(
-            "extracción", "Groq no devolvió un JSON válido."
-        ) from error
-    if not isinstance(entities, dict):
-        raise ErrorProcesamiento("extracción", "La respuesta debe ser un objeto JSON.")
-
+    result = process_document(client, image_data_url)
+    processing_seconds = None
+    if result.classification and result.extraction:
+        processing_seconds = (
+            result.classification.latency_s + result.extraction.latency_s
+        )
     return {
-        "document_type": document_type,
-        "classification_confidence": None,
-        "processing_seconds": perf_counter() - started_at,
-        "entities": entities,
+        "document_type": result.document_type,
+        "processing_seconds": processing_seconds,
+        "entities": result.validation.data if result.validation else None,
+        "validation": result.validation,
+        "classification": result.classification,
+        "extraction": result.extraction,
+        "error": result.error,
+        "error_stage": result.error_stage,
         "additional_fields": {},
-        "annotated_image": None,
     }
 
 

@@ -9,6 +9,7 @@ import pytest
 from procesamiento_documental.ingesta import (
     DATASET_LAYOUT,
     image_to_data_url,
+    is_jpeg,
     load_dataset,
     sample_documents,
 )
@@ -116,3 +117,9 @@ def test_image_to_data_url_encodes_png():
 def test_image_to_data_url_rejects_unsupported_format():
     with pytest.raises(ValueError, match="JPEG o PNG"):
         image_to_data_url(b"not an image")
+
+
+def test_is_jpeg_checks_the_content():
+    assert is_jpeg(JPEG_BYTES)
+    assert not is_jpeg(PNG_BYTES)
+    assert not is_jpeg(b"")

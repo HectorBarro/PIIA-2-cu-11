@@ -25,8 +25,9 @@ Convierte los bytes con `image_to_data_url()`, llama a `process_document()` y tr
 | `validation` | `ValidationResult \| None` | El resultado de `validate_extraction()` |
 | `classification`, `extraction` | `ModelResponse \| None` | Las dos respuestas, con su latencia y sus tokens |
 | `error`, `error_stage` | `str \| None` | El error y su etapa (`classification` o `extraction`) |
+| `additional_fields` | `dict` | Campos pedidos bajo demanda en la consulta al documento; vacío al procesar |
 
-Desaparecen `classification_confidence`, porque el modelo no devuelve ninguna confianza, y `annotated_image`, porque el resaltado es una ampliación que el `README.md` deja fuera del alcance. `responder_pregunta()` no cambia: sigue lanzando `IntegracionPendienteError` hasta que exista la spec de preguntas.
+Desaparecen `classification_confidence`, porque el modelo no devuelve ninguna confianza, y `annotated_image`, porque el resaltado es una ampliación que el `README.md` deja fuera del alcance. `responder_pregunta()` y `extraer_campo_adicional()` no cambian.
 
 ### Cambios en la app
 1. **Barra lateral:** se añade el modelo en uso (valor de `GROQ_MODEL`) y se quita la métrica «Confianza».
@@ -46,10 +47,10 @@ Desaparecen `classification_confidence`, porque el modelo no devuelve ninguna co
    - un documento con `error_stage` igual a `classification` aparece con estado «Error» y no cuenta en el acierto;
    - se quitan la columna y la media de «Confianza»;
    - se retira el bloque «Coincidencia de campos extraídos», con `_ground_truth()`, `_flatten_metric_fields()` y `_normalize_metric_value()`. Penaliza los `null` de campos no visibles, algo que `decisions/esquemas-extraccion-documental.md` no permite. La comparación con la verdad de referencia vuelve con la spec de evaluación.
-8. **Pestaña «Consulta al documento»:** no cambia.
+8. **Pestaña «Consulta al documento»:** no cambia. La consulta y los campos adicionales ya están implementados (`responder_pregunta()` y `extraer_campo_adicional()`), fuera de esta spec.
 
 ### Conversión a tablas
-La conversión del JSON a tablas vive en `src/procesamiento_documental/tablas.py`, en una función `entities_to_tables(data: dict) -> dict[str, pandas.DataFrame]` que devuelve las tablas `campos`, `procedimientos` y, si el JSON tiene la clave `medications`, `medicamentos`, y sustituye a `_flatten_entities()`. Las columnas de `procedimientos` son las claves que el esquema del tipo da a cada procedimiento. La de campos tiene una fila por cada valor que no está en `procedures` ni en `medications`, con la misma notación de ruta que `missing_fields` (`patient.name`, `financials.total_charges`). Los campos `null` también tienen fila, con el valor vacío, para que la edición de `specs/edicion-exportacion.md` pueda rellenarlos. Las otras tienen una fila por elemento de su lista.
+La conversión del JSON a tablas vive en `src/procesamiento_documental/tablas.py`, en una función `entities_to_tables(document_type: str, data: dict) -> dict[str, pandas.DataFrame]` que devuelve las tablas `campos`, `procedimientos` y, si el esquema del tipo tiene `medications`, `medicamentos`, y sustituye a `_flatten_entities()`. Las columnas de `procedimientos` son las claves que el esquema del tipo da a cada procedimiento. La de campos tiene una fila por cada valor que no está en `procedures` ni en `medications`, con la misma notación de ruta que `missing_fields` (`patient.name`, `financials.total_charges`). Los campos `null` también tienen fila, con el valor vacío, para que la edición de `specs/edicion-exportacion.md` pueda rellenarlos. Las otras tienen una fila por elemento de su lista.
 
 Si `entities` es `None`, no se muestran tablas: solo los errores y, si lo hay, el JSON en bruto. Si `entities` es un objeto pero no cumple el esquema, las tablas se muestran igual, junto con los errores. La edición y la exportación de `specs/edicion-exportacion.md` reutilizarán esta función.
 
