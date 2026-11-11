@@ -15,6 +15,7 @@ from procesamiento_documental.ingesta import (
 from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL, DOCUMENT_TYPES
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0fake-jpeg"
+PNG_BYTES = b"\x89PNG\r\n\x1a\nfake-png"
 
 
 def _write_dataset(data_dir, per_type=3, rows_override=None):
@@ -104,6 +105,14 @@ def test_image_to_data_url_encodes_jpeg():
     assert base64.b64decode(encoded) == JPEG_BYTES
 
 
-def test_image_to_data_url_rejects_non_jpeg():
-    with pytest.raises(ValueError):
-        image_to_data_url(b"\x89PNG\r\n")
+def test_image_to_data_url_encodes_png():
+    data_url = image_to_data_url(PNG_BYTES)
+
+    prefix, encoded = data_url.split(",", 1)
+    assert prefix == "data:image/png;base64"
+    assert base64.b64decode(encoded) == PNG_BYTES
+
+
+def test_image_to_data_url_rejects_unsupported_format():
+    with pytest.raises(ValueError, match="JPEG o PNG"):
+        image_to_data_url(b"not an image")

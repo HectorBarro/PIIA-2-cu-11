@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado (29-10-2026):** semana 2 de la planificación. Están hechos la ingesta del dataset, los prompts y el cliente de Groq, con sus pruebas. Falta confirmar el modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)), y la app todavía no existe.
+> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app ya llama a Groq. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Se repetirá con los esquemas revisados antes de confirmar o descartar el modelo.
 
 ## Qué es
 
@@ -70,7 +70,18 @@ La verdad de referencia incluye valores que no aparecen en todas las imágenes (
 
 - Python 3.11 o superior.
 - Streamlit para la interfaz ([ADR](decisions/interfaz-streamlit.md)).
-- API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. **Sin confirmar:** en la primera prueba, con una sola factura, clasificó bien 5 de 5 veces, pero la extracción solo devolvió un JSON válido 2 de 5 veces. La confirmación o el descarte se anotarán aquí al cerrar [`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md). Es un modelo en *preview* en Groq y puede retirarse sin aviso.
+- API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. Es un modelo en *preview* en Groq y puede retirarse sin aviso. **Sin confirmar.** La primera prueba de [`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) (11-11-2026, `PROMPT_VERSION` 1.0, `temperature=0`) no alcanza el umbral de JSON válidos:
+
+  | Medida | Resultado | Umbral |
+  |---|---|---|
+  | Acierto en clasificación | 25 de las 26 imágenes medidas (96 %) | ≥ 95 % |
+  | JSON válidos | 14 de las 26 imágenes medidas (54 %): 12 de 20 facturas y 2 de 6 informes de alta | ≥ 90 % |
+  | Latencia por imagen (14 con las dos llamadas correctas) | media 3,48 s, p95 6,89 s | p95 ≤ 10 s |
+  | Coste (0,80 y 4,00 USD por millón de tokens de entrada y de salida) | 0,085 USD la muestra; unos 2,12 USD las 1000 imágenes | — |
+
+  La prueba quedó **incompleta**: las 14 últimas imágenes, todas informes de alta, no llegaron al modelo porque se agotó el límite diario de Groq (200 000 tokens al día en el nivel `on_demand`). El script las cuenta como errores, así que su resumen dice 26/40 en clasificación y 14/40 en JSON válidos. El incumplimiento no depende de ellas: Groq rechazó 12 extracciones con un 400 `json_validate_failed`, y con 12 fallos el máximo alcanzable es 28 de 40 JSON válidos, por debajo de los 36 del umbral. El coste es una cota inferior, porque las llamadas rechazadas no informan de sus tokens.
+
+  **El resultado no es definitivo.** La prueba usó los esquemas de extracción actuales, que incluyen campos de la verdad de referencia que no aparecen en las imágenes. Esos esquemas se están revisando para quitarlos, y un esquema distinto puede cambiar la tasa de rechazos. La prueba se repetirá completa con los esquemas revisados y con la cuota diaria sin gastar; el modelo se confirmará o se descartará con esas cifras.
 - Ruff como linter y formateador ([ADR](decisions/linter-ruff.md)), y pytest para las pruebas.
 
 ## Estructura del repositorio
@@ -105,8 +116,8 @@ En orden de ejecución; cada una depende de las anteriores.
 
 | Spec | Encargo | Semana | Estado |
 |---|---|---|---|
-| [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Pendiente |
-| [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente |
+| [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
+| [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente: falta repetir la prueba con los esquemas revisados |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
 
@@ -144,9 +155,12 @@ Las dos llamadas piden salida estructurada con `response_format` de tipo `json_s
 
 | Módulo | Qué hace |
 |---|---|
-| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia y enlaza cada fila con su imagen; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica un JPEG para enviarlo a Groq. |
+| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia y enlaza cada fila con su imagen; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica imágenes JPEG o PNG para enviarlas a Groq. |
 | `prompts.py` | Prompts, tipos documentales y esquema de clasificación. Construye los mensajes multimodales y el `response_format` de cada llamada. |
-| `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`. |
+| `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`, que guarda el texto rechazado si Groq lo envía (`failed_generation`). |
+| `validacion.py` | `validate_extraction()` comprueba el JSON de extracción contra el esquema de su tipo, formatos incluidos, y lista las rutas de los campos ausentes (`null` o lista vacía). Solo informa: no corrige el JSON, y una respuesta mala del modelo no lanza excepciones. |
+| `pipeline.py` | `process_document()` encadena la clasificación, la extracción y la validación de una imagen y devuelve un `DocumentResult`. Ningún fallo del modelo sale como excepción: queda anotado con su etapa (`classification` o `extraction`). |
+| `integraciones.py` | `procesar_documento()` conecta la app con el cliente de Groq: clasifica la imagen y convierte la extracción JSON en los campos que muestra la interfaz. |
 
 ### Pruebas
 
@@ -162,15 +176,25 @@ Prueba de extremo a extremo con la API real: clasifica y extrae el primer JPEG d
 python tests/envio_imagenes_groq.py
 ```
 
+### Prueba del modelo
+
+Procesa 20 facturas y 20 informes de alta (muestra fija, semilla 42) con el modelo de `GROQ_MODEL`. Guarda una fila por imagen en `output/prueba_modelo_<AAAAMMDD-HHMM>.csv` e imprime el acierto en clasificación, los JSON válidos, la latencia, los errores por etapa, el coste estimado y el veredicto. Los precios, en USD por millón de tokens, se pasan como argumento porque dependen del modelo y Groq los cambia:
+
+```bash
+python script/prueba_modelo.py --precio-entrada <USD/M> --precio-salida <USD/M>
+```
+
+Gasta cuota de Groq: son 80 llamadas. En el nivel `on_demand` el límite es de 200 000 tokens al día; si se agota a mitad de la prueba, las imágenes restantes quedan como errores con un 429 en la columna `error`, y hay que descontarlas al leer el resumen.
+
 ### Interfaz Streamlit
 
 La interfaz permite elegir primero la categoría (`bills` o
 `discharge_summaries`) y después una imagen de esa carpeta, o subir documentos
 propios. También permite inspeccionar la imagen, editar la tabla de entidades y
-descargar los resultados en JSON o CSV. Incluye el espacio de consulta en
-lenguaje natural. La clasificación, extracción, anotación de bounding boxes y
-respuestas del LLM se mostrarán cuando se conecten sus servicios al backend; la
-interfaz no genera resultados de ejemplo.
+descargar los resultados en JSON o CSV. La clasificación y los campos extraídos
+se procesan con Groq y aparecen en la interfaz. Las bounding boxes y las
+respuestas a preguntas quedan pendientes; la interfaz no genera resultados de
+ejemplo.
 
 La pestaña **Reporte de métricas** resume los 1000 documentos del dataset, indica
 cuántos se han procesado en la sesión y muestra clasificación, confianza y
@@ -182,7 +206,7 @@ documentos en lote automáticamente.
 
 #### Integración frontend-backend
 
-Para conectar la interfaz hacen falta **2 puntos de integración**. Son funciones
+La interfaz contempla **2 puntos de integración**. Son funciones
 de Python en `src/procesamiento_documental/integraciones.py`; no hace falta crear
 dos servidores o dos APIs independientes. El backend puede implementar ambas
 funciones usando los módulos del proyecto, Groq u otros servicios:
@@ -209,8 +233,12 @@ la sesión activa de Streamlit; si se necesita historial entre sesiones o
 usuarios, habría que añadir persistencia (por ejemplo, una base de datos), que
 no forma parte de estos dos puntos mínimos.
 
-Ambas funciones lanzan `IntegracionPendienteError` mientras no esté conectado
-el backend, para que la interfaz indique explícitamente qué integración falta.
+`procesar_documento()` está conectado: codifica la imagen, ejecuta la
+clasificación y la extracción de Groq y devuelve el tipo predicho, las entidades
+y el tiempo total de procesamiento. Groq no proporciona confianza de
+clasificación, por lo que ese campo queda vacío. Los errores se muestran en la
+interfaz con la etapa que ha fallado. `responder_pregunta()` sigue lanzando
+`IntegracionPendienteError` hasta que se implemente esa funcionalidad.
 
 Lanza la aplicación desde la raíz del repositorio:
 

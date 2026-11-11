@@ -1,6 +1,6 @@
 ---
 description: Módulo de src/ que valida el JSON de extracción contra el esquema de su tipo y lista los campos ausentes.
-state: Pendiente
+state: Hecha
 ---
 
 # Spec — Validación del JSON de extracción

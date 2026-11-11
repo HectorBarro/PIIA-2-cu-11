@@ -27,6 +27,7 @@ DATASET_LAYOUT: Final = {
 }
 
 JPEG_SIGNATURE: Final = b"\xff\xd8\xff"
+PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,11 @@ def sample_documents(
 
 
 def image_to_data_url(image: bytes) -> str:
-    """Codifica un JPEG como data URL en base64, el formato que se envía a Groq."""
-    if not image.startswith(JPEG_SIGNATURE):
-        raise ValueError("La imagen no es un JPEG.")
-    return "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")
+    """Codifica una imagen JPEG o PNG como data URL para enviarla a Groq."""
+    if image.startswith(JPEG_SIGNATURE):
+        mime_type = "image/jpeg"
+    elif image.startswith(PNG_SIGNATURE):
+        mime_type = "image/png"
+    else:
+        raise ValueError("La imagen debe ser un JPEG o PNG válido.")
+    return f"data:{mime_type};base64," + base64.b64encode(image).decode("ascii")
