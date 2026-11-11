@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app ya llama a Groq. La prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) lo ha **descartado** por la cantidad de extracciones que Groq rechaza: hay que decidir cómo seguir antes de [`specs/prototipo-streamlit.md`](specs/prototipo-streamlit.md).
+> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app ya llama a Groq. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Se repetirá con los esquemas revisados antes de confirmar o descartar el modelo.
 
 ## Qué es
 
@@ -70,7 +70,7 @@ La verdad de referencia incluye valores que no aparecen en todas las imágenes (
 
 - Python 3.11 o superior.
 - Streamlit para la interfaz ([ADR](decisions/interfaz-streamlit.md)).
-- API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. Es un modelo en *preview* en Groq y puede retirarse sin aviso. **Descartado para la app (11-11-2026)** con la prueba de [`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md), `PROMPT_VERSION` 1.0 y `temperature=0`:
+- API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. Es un modelo en *preview* en Groq y puede retirarse sin aviso. **Sin confirmar.** La primera prueba de [`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) (11-11-2026, `PROMPT_VERSION` 1.0, `temperature=0`) no alcanza el umbral de JSON válidos:
 
   | Medida | Resultado | Umbral |
   |---|---|---|
@@ -79,7 +79,9 @@ La verdad de referencia incluye valores que no aparecen en todas las imágenes (
   | Latencia por imagen (14 con las dos llamadas correctas) | media 3,48 s, p95 6,89 s | p95 ≤ 10 s |
   | Coste (0,80 y 4,00 USD por millón de tokens de entrada y de salida) | 0,085 USD la muestra; unos 2,12 USD las 1000 imágenes | — |
 
-  La prueba quedó **incompleta**: las 14 últimas imágenes, todas informes de alta, no llegaron al modelo porque se agotó el límite diario de Groq (200 000 tokens al día en el nivel `on_demand`). El script las cuenta como errores, así que su resumen dice 26/40 en clasificación y 14/40 en JSON válidos. El descarte no depende de ellas: Groq rechazó 12 extracciones con un 400 `json_validate_failed`, y con 12 fallos el máximo alcanzable es 28 de 40 JSON válidos, por debajo de los 36 del umbral. El coste es una cota inferior, porque las llamadas rechazadas no informan de sus tokens.
+  La prueba quedó **incompleta**: las 14 últimas imágenes, todas informes de alta, no llegaron al modelo porque se agotó el límite diario de Groq (200 000 tokens al día en el nivel `on_demand`). El script las cuenta como errores, así que su resumen dice 26/40 en clasificación y 14/40 en JSON válidos. El incumplimiento no depende de ellas: Groq rechazó 12 extracciones con un 400 `json_validate_failed`, y con 12 fallos el máximo alcanzable es 28 de 40 JSON válidos, por debajo de los 36 del umbral. El coste es una cota inferior, porque las llamadas rechazadas no informan de sus tokens.
+
+  **El resultado no es definitivo.** La prueba usó los esquemas de extracción actuales, que incluyen campos de la verdad de referencia que no aparecen en las imágenes. Esos esquemas se están revisando para quitarlos, y un esquema distinto puede cambiar la tasa de rechazos. La prueba se repetirá completa con los esquemas revisados y con la cuota diaria sin gastar; el modelo se confirmará o se descartará con esas cifras.
 - Ruff como linter y formateador ([ADR](decisions/linter-ruff.md)), y pytest para las pruebas.
 
 ## Estructura del repositorio
@@ -115,7 +117,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | Spec | Encargo | Semana | Estado |
 |---|---|---|---|
 | [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
-| [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Hecha: modelo descartado |
+| [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente: falta repetir la prueba con los esquemas revisados |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
 
