@@ -126,7 +126,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente: falta la prueba manual con la API real |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
 
-Por escribir: evaluación de la precisión (semana 5), que comparará con la verdad de referencia limpia de `data/processed/`. La consulta al documento (semana 4) está implementada sin spec.
+Sin spec: la consulta al documento (semana 4) y la evaluación de la precisión (semana 5), que ya tiene su módulo de métricas y su script.
 
 ## Instalación y uso
 
@@ -165,6 +165,7 @@ Las dos llamadas piden salida estructurada con `response_format` de tipo `json_s
 | `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`, que guarda el texto rechazado si Groq lo envía (`failed_generation`). |
 | `validacion.py` | `validate_extraction()` comprueba el JSON de extracción contra el esquema de su tipo, formatos incluidos, y lista las rutas de los campos ausentes (`null` o lista vacía). Solo informa: no corrige el JSON, y una respuesta mala del modelo no lanza excepciones. |
 | `pipeline.py` | `process_document()` encadena la clasificación, la extracción y la validación de una imagen y devuelve un `DocumentResult`. Ningún fallo del modelo sale como excepción: queda anotado con su etapa (`classification` o `extraction`). |
+| `metricas.py` | `compare_extraction()` compara una extracción con su verdad de referencia y cuenta los campos evaluables, los correctos y los ausentes. |
 | `tablas.py` | `entities_to_tables()` reparte el JSON de extracción en las tablas del tipo de documento: `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. |
 | `integraciones.py` | Las funciones que usa la app: `procesar_documento()` traduce el resultado de la tubería, `responder_pregunta()` responde sobre el JSON procesado y `extraer_campo_adicional()` busca en la imagen un campo pedido bajo demanda. |
 
@@ -192,6 +193,16 @@ python script/prueba_modelo.py --precio-entrada <USD/M> --precio-salida <USD/M>
 
 Gasta cuota de Groq: son 80 llamadas. En el nivel `on_demand` el límite es de 200 000 tokens al día; si se agota a mitad de la prueba, las imágenes restantes quedan como errores con un 429 en la columna `error`, y hay que descontarlas al leer el resumen.
 
+### Evaluación de métricas
+
+```bash
+python script/evaluar_metricas.py
+```
+
+Procesa la misma muestra de 20 imágenes por tipo (semilla 42) y guarda en `output/metricas_<fecha>.csv` una fila por documento con la clasificación, la validez del JSON, los conteos de campos, los errores y el tiempo total. No guarda los valores de referencia ni los extraídos. Consume cuota y envía imágenes a Groq.
+
+La comparación es `compare_extraction()` de `metricas.py`: compara los campos no nulos de la verdad de referencia limpia, ignorando mayúsculas y espacios. Las listas se comparan completas y en orden, como un solo campo. Un documento es correcto si coinciden todos sus campos evaluables. Una extracción sin objeto JSON queda fuera del acierto de extracción, y un fallo sin clasificación, fuera del acierto de clasificación. El tiempo incluye los reintentos y las esperas.
+
 ### Interfaz Streamlit
 
 `src/app.py` solo contiene presentación: la conversión a tablas, la validación y las llamadas a Groq viven en `procesamiento_documental`.
@@ -203,7 +214,7 @@ Gasta cuota de Groq: son 80 llamadas. En el nivel `on_demand` el límite es de 2
 
 Si faltan `GROQ_API_KEY` o `GROQ_MODEL`, la app indica qué variable configurar y desactiva el procesamiento; se puede seguir navegando por los documentos. Los resultados y las conversaciones se conservan solo en la sesión activa de Streamlit: volver a un documento ya procesado muestra su resultado sin llamar a Groq.
 
-La edición de las entidades y la exportación no están todavía en la app: las añade [`specs/edicion-exportacion.md`](specs/edicion-exportacion.md). La comparación de los campos extraídos con la verdad de referencia llegará con la spec de evaluación.
+La edición de las entidades y la exportación no están todavía en la app: las añade [`specs/edicion-exportacion.md`](specs/edicion-exportacion.md). La comparación de los campos extraídos con la verdad de referencia no está en la app: la hace `script/evaluar_metricas.py`.
 
 #### Integración frontend-backend
 
