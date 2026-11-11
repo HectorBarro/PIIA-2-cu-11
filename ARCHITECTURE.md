@@ -28,7 +28,7 @@
 ```
 
 ## Componentes
-- **Ingesta** (`src/`): lee las imágenes JPEG y los CSV de verdad de referencia de `data/raw/`.
+- **Ingesta** (`src/`): lee las imágenes JPEG de `data/raw/` y los CSV de verdad de referencia limpia de `data/processed/`.
 - **Cliente del modelo** (`src/`): la única pieza que habla con Groq. Monta la petición con la imagen, el prompt y el esquema; lee la clave y el modelo del entorno; gestiona los fallos de conexión y los reintentos.
 - **Prompts y esquemas** (`src/`): las categorías de clasificación (`bill`, `discharge_summary`) y el esquema JSON de las entidades, con los mismos campos que la verdad de referencia.
 - **Validación** (`src/`): comprueba que la respuesta es un JSON válido según el esquema y marca los campos ausentes.

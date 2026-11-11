@@ -20,7 +20,6 @@ BILL = {
     "diagnosis": None,
     "icd_10": None,
     "procedures": [{"desc": "X-ray", "cpt": "71045", "price": 120.5}],
-    "medications": None,
     "insurance": None,
     "financials": {
         "total_charges": 120.5,
