@@ -1,5 +1,5 @@
 ---
-description: Define los esquemas JSON independientes para facturas médicas e informes de alta.
+description: Define los esquemas JSON independientes para facturas médicas e informes de alta, solo con los campos visibles en las imágenes, y la verdad de referencia limpia con la que se evalúa.
 state: Aceptado
 ---
 
@@ -27,10 +27,20 @@ identificarse, se representará con el valor `null`.
 
 No se permitirán propiedades adicionales que no estén definidas en el esquema.
 
-No se eliminarán por ahora campos del esquema aunque algunos valores presentes
-en los CSV de verdad de referencia no sean visibles en todas las imágenes.
-Esos campos se conservarán para mantener la compatibilidad con el dataset y se
-devolverán como `null` cuando no sean observables en la imagen.
+Cada esquema contiene solo los campos que aparecen en las imágenes de su tipo.
+Los campos de la verdad de referencia original que no se ven en ellas se quitan
+del esquema y de la verdad de referencia:
+
+| Tipo | Campos que se quitan |
+|---|---|
+| `bill` | `medications` |
+| `discharge_summary` | `hospital.address`, `hospital.npi`, `cpt` y `price` de cada procedimiento, `insurance`, `financials` |
+
+La verdad de referencia sin esos campos se genera con
+`Notebooks/limpieza_datos.ipynb` a partir de los CSV de `data/raw/`, que no se
+modifican, y se guarda en `data/processed/`. La ingesta y la evaluación usan
+esa verdad limpia, no la original. Cada esquema debe tener los mismos campos y
+tipos que la verdad limpia de su tipo.
 
 ## Motivación
 
@@ -45,15 +55,15 @@ Mantener las claves obligatorias con valor `null` cuando no haya datos facilita
 la validación, la edición humana en Streamlit, la exportación y la evaluación
 frente a la verdad de referencia.
 
-Los ejemplos de esquemas proporcionados por el dataset son la fuente utilizada
-para diferenciar las dos clases. Si los CSV locales contienen campos
-adicionales respecto a esos ejemplos, esa discrepancia deberá resolverse antes
-de implementar la evaluación.
+El `json_data` de los CSV originales contiene, para cada tipo, campos que no
+aparecen en ninguna de sus imágenes. Si se conservaran, el modelo solo podría
+devolverlos como `null` y la evaluación los contaría como fallos, de modo que
+las métricas no reflejarían cómo lee el modelo los documentos. Quitarlos del
+esquema y de la verdad de referencia hace que todo lo que se evalúa sea
+observable en la imagen.
 
-El `json_data` de los CSV puede contener valores que no aparecen visualmente en
-la imagen correspondiente. Por ello, la evaluación deberá distinguir entre un
-campo cuyo valor se ha extraído incorrectamente y un campo que no es observable
-en la imagen.
+Esta decisión sustituye a la anterior, que conservaba esos campos en el esquema
+y dejaba para la evaluación distinguir los no observables.
 
 ## Consecuencias
 
@@ -64,11 +74,18 @@ en la imagen.
 - La aplicación y los scripts de evaluación deberán conservar los nombres de
   campo definidos en los esquemas.
 - Una respuesta con propiedades no definidas será inválida.
-- La evaluación no deberá penalizar automáticamente un `null` cuando el campo
-  no sea visible en la imagen, aunque el CSV contenga un valor para él.
+- La evaluación compara con la verdad de referencia limpia de
+  `data/processed/`. Un `null` en un campo que esa verdad sí tiene cuenta como
+  fallo, porque el campo es visible en la imagen.
+- Si cambia un esquema, hay que regenerar la verdad limpia con el notebook para
+  que sigan teniendo los mismos campos.
+- Las tablas, la edición y la exportación de la aplicación dependen del tipo
+  documental: una factura no tiene medicamentos y los procedimientos de un
+  informe de alta solo tienen descripción.
 
 ## Referencias
 
 - [`src/Hospital_Bill.json`](../src/Hospital_Bill.json)
 - [`src/Discharge_Summary.json`](../src/Discharge_Summary.json)
 - [`specs/prueba-modelo-groq.md`](../specs/prueba-modelo-groq.md)
+- [`Notebooks/limpieza_datos.ipynb`](../Notebooks/limpieza_datos.ipynb)
