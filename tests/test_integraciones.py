@@ -60,6 +60,30 @@ def test_procesar_documento_indica_error_de_clasificacion(monkeypatch):
     assert [call[0] for call in client.calls] == ["classify"]
 
 
+def test_procesar_documento_conserva_clasificacion_si_falla_extraccion(monkeypatch):
+    client = FakeModelClient()
+
+    def failed_extraction(document_type, image_data_url):
+        raise ModelError("cuota agotada", kind="cuota")
+
+    monkeypatch.setattr(client, "extract", failed_extraction)
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+
+    with pytest.raises(ErrorProcesamiento) as captured:
+        procesar_documento(JPEG_BYTES)
+    assert captured.value.document_type == "bill"
+    assert captured.value.error_kind == "cuota"
+    assert captured.value.processing_seconds >= 0
+
+
+def test_procesar_documento_marca_json_incompleto(monkeypatch):
+    monkeypatch.setattr(integraciones, "_model_client", lambda: FakeModelClient())
+
+    result = procesar_documento(JPEG_BYTES)
+
+    assert result["json_valid"] is False
+
+
 @pytest.mark.parametrize("content", ["no es JSON", "[]"])
 def test_procesar_documento_rechaza_extraccion_que_no_es_objeto(monkeypatch, content):
     client = FakeModelClient(extraction_content=content)

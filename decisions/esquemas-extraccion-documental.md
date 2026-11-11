@@ -27,10 +27,10 @@ identificarse, se representará con el valor `null`.
 
 No se permitirán propiedades adicionales que no estén definidas en el esquema.
 
-No se eliminarán por ahora campos del esquema aunque algunos valores presentes
-en los CSV de verdad de referencia no sean visibles en todas las imágenes.
-Esos campos se conservarán para mantener la compatibilidad con el dataset y se
-devolverán como `null` cuando no sean observables en la imagen.
+Los esquemas siguen las referencias depuradas de `data/processed/`. La evaluación
+compara todos sus valores no nulos: un valor de referencia ausente en la
+extracción cuenta como error, incluso si su visibilidad no se ha verificado.
+Las referencias originales de `data/raw/` no se usan para puntuar la extracción.
 
 ## Motivación
 
@@ -46,14 +46,9 @@ la validación, la edición humana en Streamlit, la exportación y la evaluació
 frente a la verdad de referencia.
 
 Los ejemplos de esquemas proporcionados por el dataset son la fuente utilizada
-para diferenciar las dos clases. Si los CSV locales contienen campos
-adicionales respecto a esos ejemplos, esa discrepancia deberá resolverse antes
-de implementar la evaluación.
-
-El `json_data` de los CSV puede contener valores que no aparecen visualmente en
-la imagen correspondiente. Por ello, la evaluación deberá distinguir entre un
-campo cuyo valor se ha extraído incorrectamente y un campo que no es observable
-en la imagen.
+para diferenciar las dos clases. Los CSV depurados eliminan los campos ajenos a
+cada tipo y constituyen la referencia elegida para la evaluación. La visibilidad
+de sus valores debe comprobarse mediante revisión humana si existen dudas.
 
 ## Consecuencias
 
@@ -64,8 +59,8 @@ en la imagen.
 - La aplicación y los scripts de evaluación deberán conservar los nombres de
   campo definidos en los esquemas.
 - Una respuesta con propiedades no definidas será inválida.
-- La evaluación no deberá penalizar automáticamente un `null` cuando el campo
-  no sea visible en la imagen, aunque el CSV contenga un valor para él.
+- Un `null` en la extracción se contabiliza como ausencia si la referencia
+  depurada contiene un valor. Las referencias nulas no se puntúan.
 
 ## Referencias
 

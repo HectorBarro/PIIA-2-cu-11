@@ -1,12 +1,12 @@
 """Puntos de conexión entre la interfaz y los servicios de procesamiento."""
 
-import json
 from functools import lru_cache
 from time import perf_counter
 from typing import TypedDict
 
 from procesamiento_documental.cliente import ModelClient, ModelError
 from procesamiento_documental.ingesta import image_to_data_url
+from procesamiento_documental.validacion import validate_extraction
 
 
 class ResultadoProcesamiento(TypedDict):
@@ -17,6 +17,7 @@ class ResultadoProcesamiento(TypedDict):
     processing_seconds: float | None
     entities: dict[str, object]
     annotated_image: bytes | None
+    json_valid: bool
 
 
 class IntegracionPendienteError(RuntimeError):
@@ -26,8 +27,21 @@ class IntegracionPendienteError(RuntimeError):
 class ErrorProcesamiento(RuntimeError):
     """Error de una etapa del procesamiento que la interfaz puede mostrar."""
 
-    def __init__(self, etapa: str, detalle: str) -> None:
+    def __init__(
+        self,
+        etapa: str,
+        detalle: str,
+        *,
+        document_type: str | None = None,
+        processing_seconds: float | None = None,
+        json_valid: bool | None = None,
+        error_kind: str | None = None,
+    ) -> None:
         self.etapa = etapa
+        self.document_type = document_type
+        self.processing_seconds = processing_seconds
+        self.json_valid = json_valid
+        self.error_kind = error_kind
         super().__init__(f"Error en {etapa}: {detalle}")
 
 
@@ -52,28 +66,43 @@ def procesar_documento(imagen: bytes) -> ResultadoProcesamiento:
     try:
         document_type, _ = client.classify(image_data_url)
     except ModelError as error:
-        raise ErrorProcesamiento("clasificación", str(error)) from error
+        raise ErrorProcesamiento(
+            "clasificación",
+            str(error),
+            processing_seconds=perf_counter() - started_at,
+            error_kind=error.kind,
+        ) from error
 
     try:
         extraction = client.extract(document_type, image_data_url)
     except ModelError as error:
-        raise ErrorProcesamiento("extracción", str(error)) from error
-
-    try:
-        entities = json.loads(extraction.content)
-    except json.JSONDecodeError as error:
         raise ErrorProcesamiento(
-            "extracción", "Groq no devolvió un JSON válido."
+            "extracción",
+            str(error),
+            document_type=document_type,
+            processing_seconds=perf_counter() - started_at,
+            json_valid=False if error.failed_generation is not None else None,
+            error_kind=error.kind,
         ) from error
-    if not isinstance(entities, dict):
-        raise ErrorProcesamiento("extracción", "La respuesta debe ser un objeto JSON.")
+
+    validation = validate_extraction(document_type, extraction.content)
+    if validation.data is None:
+        raise ErrorProcesamiento(
+            "extracción",
+            "Groq no devolvió un objeto JSON válido.",
+            document_type=document_type,
+            processing_seconds=perf_counter() - started_at,
+            json_valid=False,
+            error_kind="json",
+        )
 
     return {
         "document_type": document_type,
         "classification_confidence": None,
         "processing_seconds": perf_counter() - started_at,
-        "entities": entities,
+        "entities": validation.data,
         "annotated_image": None,
+        "json_valid": validation.is_valid,
     }
 
 

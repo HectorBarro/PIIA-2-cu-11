@@ -13,8 +13,10 @@ from procesamiento_documental.integraciones import (
     procesar_documento,
     responder_pregunta,
 )
+from procesamiento_documental.metricas import compare_extraction
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "Data"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "raw"
+REFERENCE_DIR = DATA_DIR.parent / "processed"
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 DOCUMENT_DIRECTORIES = {
     "Factura médica": DATA_DIR / "bills",
@@ -62,8 +64,8 @@ def _document_files(category: str) -> list[Path]:
 def _ground_truth() -> dict[str, dict[str, object]]:
     reference_data = {}
     source_files = {
-        "bill": DATA_DIR / "medical_bills_ground_truth.csv",
-        "discharge_summary": DATA_DIR / "discharge_summaries_ground_truth.csv",
+        "bill": REFERENCE_DIR / "medical_bills_cleaned.csv",
+        "discharge_summary": REFERENCE_DIR / "discharge_summaries_cleaned.csv",
     }
     for document_type, csv_path in source_files.items():
         if not csv_path.exists():
@@ -97,31 +99,6 @@ def _flatten_entities(
             )
             rows.append({"Campo": field, "Valor": display_value})
     return rows
-
-
-def _flatten_metric_fields(
-    value: dict[str, object], prefix: str = ""
-) -> dict[str, object]:
-    fields = {}
-    for key, item in value.items():
-        field = f"{prefix}.{key}" if prefix else key
-        if isinstance(item, dict) and item:
-            fields.update(_flatten_metric_fields(item, field))
-        else:
-            fields[field] = item
-    return fields
-
-
-def _normalize_metric_value(value: object) -> object:
-    if isinstance(value, str):
-        return " ".join(value.split()).casefold()
-    if isinstance(value, list):
-        return [_normalize_metric_value(item) for item in value]
-    if isinstance(value, dict):
-        return {
-            key: _normalize_metric_value(item) for key, item in sorted(value.items())
-        }
-    return value
 
 
 def _value_from_editor(value: str, original: object) -> object:
@@ -342,6 +319,17 @@ with document_tab:
                 except IntegracionPendienteError as error:
                     st.info(str(error))
                 except ErrorProcesamiento as error:
+                    errors = st.session_state.setdefault("processing_errors", [])
+                    errors.append(
+                        {
+                            "document_key": document_key,
+                            "etapa": error.etapa,
+                            "document_type": error.document_type,
+                            "processing_seconds": error.processing_seconds,
+                            "json_valid": error.json_valid,
+                            "tipo_error": error.error_kind or error.etapa,
+                        }
+                    )
                     st.error(str(error))
                 else:
                     results = st.session_state.setdefault("document_results", {})
@@ -422,6 +410,13 @@ with report_tab:
                         else None
                     ),
                     "Resultado bruto": result,
+                    "Campos evaluados": None,
+                    "Campos correctos": None,
+                    "Campos ausentes": None,
+                    "Campos incorrectos": None,
+                    "JSON válido": (
+                        result.get("json_valid") if isinstance(result, dict) else None
+                    ),
                 }
             )
 
@@ -439,11 +434,15 @@ with report_tab:
                     "Confianza": result.get("classification_confidence"),
                     "Tiempo (s)": result.get("processing_seconds"),
                     "Resultado bruto": result,
+                    "Campos evaluados": None,
+                    "Campos correctos": None,
+                    "Campos ausentes": None,
+                    "Campos incorrectos": None,
+                    "JSON válido": result.get("json_valid"),
                 }
             )
 
     records = dataset_records + uploaded_records
-    report_data = pd.DataFrame(records)
     processed_dataset = [row for row in dataset_records if row["Estado"] == "Procesado"]
     classified_dataset = processed_dataset
     correct_classifications = sum(
@@ -459,6 +458,31 @@ with report_tab:
         for row in records
         if isinstance(row["Tiempo (s)"], (int, float))
     ]
+    processing_errors = st.session_state.get("processing_errors", [])
+    expected_by_path = {
+        str(path.resolve()): expected_type
+        for category, expected_type in (
+            ("Factura médica", "bill"),
+            ("Informe de alta", "discharge_summary"),
+        )
+        for path in _document_files(category)
+    }
+    classified_errors = [
+        error
+        for error in processing_errors
+        if error["document_type"] is not None
+        and error["document_key"] in expected_by_path
+    ]
+    correct_classifications += sum(
+        error["document_type"] == expected_by_path[error["document_key"]]
+        for error in classified_errors
+    )
+    classification_count = len(classified_dataset) + len(classified_errors)
+    processing_times.extend(
+        error["processing_seconds"]
+        for error in processing_errors
+        if isinstance(error["processing_seconds"], (int, float))
+    )
     total_dataset = len(dataset_records)
     processed_uploads = len(uploaded_records)
 
@@ -469,8 +493,8 @@ with report_tab:
     metric_columns[3].metric(
         "Acierto de clasificación",
         (
-            f"{correct_classifications / len(classified_dataset):.1%}"
-            if classified_dataset
+            f"{correct_classifications / classification_count:.1%}"
+            if classification_count
             else "—"
         ),
         help="Comparación con el tipo documental indicado por la carpeta del dataset.",
@@ -492,6 +516,38 @@ with report_tab:
         st.caption(
             f"Documentos subidos y procesados en esta sesión: {processed_uploads}."
         )
+    invalid_json = sum(
+        row["Resultado bruto"].get("json_valid") is False
+        for row in records
+        if isinstance(row["Resultado bruto"], dict)
+    ) + sum(error["json_valid"] is False for error in processing_errors)
+    st.caption(
+        f"JSON inválidos o incompletos: {invalid_json}. "
+        f"Fallos de procesamiento: {len(processing_errors)}. "
+        "La dificultad de lectura requiere revisión humana."
+    )
+    if processing_errors:
+        error_counts = pd.Series(
+            [error["tipo_error"] for error in processing_errors], name="Tipo"
+        ).value_counts()
+        st.write("Fallos por tipo:", error_counts.to_dict())
+        error_rows = [
+            {
+                "Documento": Path(error["document_key"]).name,
+                "Etapa": error["etapa"],
+                "Tipo de error": error["tipo_error"],
+                "Tiempo (s)": error["processing_seconds"],
+                "JSON válido": error["json_valid"],
+            }
+            for error in processing_errors
+        ]
+        st.dataframe(pd.DataFrame(error_rows), hide_index=True, width="stretch")
+        st.download_button(
+            "Descargar fallos CSV",
+            pd.DataFrame(error_rows).to_csv(index=False).encode("utf-8-sig"),
+            file_name="fallos_procesamiento.csv",
+            mime="text/csv",
+        )
 
     summary_rows = []
     for category, _expected_type in (
@@ -508,6 +564,15 @@ with report_tab:
         category_correct = sum(
             row["Resultado"] == "Correcta" for row in category_classified
         )
+        category_errors = [
+            error
+            for error in classified_errors
+            if expected_by_path[error["document_key"]] == _expected_type
+        ]
+        category_correct += sum(
+            error["document_type"] == _expected_type for error in category_errors
+        )
+        category_classification_count = len(category_classified) + len(category_errors)
         summary_rows.append(
             {
                 "Categoría": category,
@@ -515,10 +580,10 @@ with report_tab:
                 "Procesados": len(category_processed),
                 "Pendientes": len(category_records) - len(category_processed),
                 "Aciertos": category_correct,
-                "Errores": len(category_classified) - category_correct,
+                "Errores": category_classification_count - category_correct,
                 "Acierto (%)": (
-                    category_correct / len(category_classified) * 100
-                    if category_classified
+                    category_correct / category_classification_count * 100
+                    if category_classification_count
                     else None
                 ),
             }
@@ -541,30 +606,26 @@ with report_tab:
         st.error(f"No se pudieron cargar los datos de referencia: {error}")
 
     if reference_data is not None:
-        field_totals: dict[str, list[int]] = {}
+        comparisons = []
         for row in processed_dataset:
             result = row["Resultado bruto"]
             entities = result.get("entities")
             reference = reference_data.get(row["Documento"])
             if reference is None:
                 continue
-            if not isinstance(entities, dict):
-                entities = {}
-            expected_fields = _flatten_metric_fields(reference["entities"])
-            actual_fields = _flatten_metric_fields(entities)
-            for field, expected in expected_fields.items():
-                if expected is None:
-                    continue
-                counts = field_totals.setdefault(field, [0, 0])
-                counts[0] += 1
-                if field in actual_fields and (
-                    _normalize_metric_value(actual_fields[field])
-                    == _normalize_metric_value(expected)
-                ):
-                    counts[1] += 1
+            if isinstance(entities, dict):
+                comparison = compare_extraction(reference["entities"], entities)
+                if comparison.total:
+                    comparisons.append(comparison)
+                row["Campos evaluados"] = comparison.total
+                row["Campos correctos"] = comparison.correct
+                row["Campos ausentes"] = comparison.missing
+                row["Campos incorrectos"] = (
+                    comparison.total - comparison.correct - comparison.missing
+                )
 
-        total_field_values = sum(counts[0] for counts in field_totals.values())
-        matched_field_values = sum(counts[1] for counts in field_totals.values())
+        total_field_values = sum(item.total for item in comparisons)
+        matched_field_values = sum(item.correct for item in comparisons)
         if total_field_values:
             st.markdown("#### Coincidencia de campos extraídos")
             st.metric(
@@ -575,20 +636,13 @@ with report_tab:
                     "ignora diferencias de mayúsculas y espacios."
                 ),
             )
-            field_rows = [
-                {
-                    "Campo": field,
-                    "Valores comparados": counts[0],
-                    "Coincidencias": counts[1],
-                    "Coincidencia (%)": counts[1] / counts[0] * 100,
-                }
-                for field, counts in sorted(field_totals.items())
-            ]
-            st.dataframe(
-                pd.DataFrame(field_rows),
-                hide_index=True,
-                width="stretch",
+            st.metric(
+                "Documentos con todos los campos correctos",
+                f"{sum(item.complete for item in comparisons) / len(comparisons):.1%}",
             )
+            missing = sum(item.missing for item in comparisons)
+            incorrect = total_field_values - matched_field_values - missing
+            st.caption(f"Campos ausentes: {missing}; incorrectos: {incorrect}.")
         else:
             st.info(
                 "La métrica de extracción estará disponible cuando haya resultados "
@@ -596,6 +650,7 @@ with report_tab:
             )
 
     st.markdown("#### Detalle por documento")
+    report_data = pd.DataFrame(records)
     if report_data.empty:
         st.info("No hay documentos disponibles para mostrar.")
     else:
@@ -607,6 +662,11 @@ with report_tab:
             "Resultado",
             "Confianza",
             "Tiempo (s)",
+            "JSON válido",
+            "Campos evaluados",
+            "Campos correctos",
+            "Campos ausentes",
+            "Campos incorrectos",
         ]
         st.dataframe(
             report_data[display_columns],

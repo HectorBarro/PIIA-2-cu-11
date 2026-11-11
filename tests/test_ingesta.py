@@ -10,6 +10,7 @@ from procesamiento_documental.ingesta import (
     DATASET_LAYOUT,
     image_to_data_url,
     load_dataset,
+    load_evaluation_dataset,
     sample_documents,
 )
 from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL, DOCUMENT_TYPES
@@ -62,6 +63,28 @@ def test_load_dataset_rejects_missing_image(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         load_dataset(tmp_path)
+
+
+def test_evaluation_uses_cleaned_references(tmp_path):
+    images = tmp_path / "raw"
+    cleaned = tmp_path / "processed"
+    cleaned.mkdir()
+    _write_dataset(images, per_type=1)
+    for document_type in DATASET_LAYOUT:
+        name = (
+            "medical_bills_cleaned.csv"
+            if document_type == DOCUMENT_TYPE_BILL
+            else "discharge_summaries_cleaned.csv"
+        )
+        with (cleaned / name).open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["filename", "document_type", "json_data"])
+            writer.writerow(
+                [f"{document_type}_0.jpg", document_type, '{"cleaned": true}']
+            )
+    documents = load_evaluation_dataset(images, cleaned)
+    assert len(documents) == 2
+    assert all(document.ground_truth == {"cleaned": True} for document in documents)
 
 
 @pytest.mark.parametrize(

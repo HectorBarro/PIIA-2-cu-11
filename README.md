@@ -59,12 +59,14 @@ Pablo Hervada Presedo · pablo.hervada@sdggroup.com
 
 | Tipo | Imágenes | Carpeta | Verdad de referencia |
 |---|---|---|---|
-| Factura médica (`bill`) | 500 | `data/raw/Data/bills/` | `data/raw/Data/medical_bills_ground_truth.csv` |
-| Informe de alta (`discharge_summary`) | 500 | `data/raw/Data/discharge_summaries/` | `data/raw/Data/discharge_summaries_ground_truth.csv` |
+| Factura médica (`bill`) | 500 | `data/raw/bills/` | `data/processed/medical_bills_cleaned.csv` |
+| Informe de alta (`discharge_summary`) | 500 | `data/raw/discharge_summaries/` | `data/processed/discharge_summaries_cleaned.csv` |
 
 Origen: [Noisy Medical Document Images (Kaggle)](https://www.kaggle.com/datasets/devp1866/noisy-medical-document-images-ocr).
 
-La verdad de referencia incluye valores que no aparecen en todas las imágenes (por ejemplo, `medications` en las facturas). Cómo puntuarlos en la evaluación está pendiente de un ADR.
+Los CSV originales están en `data/raw/`. Para evaluar se usan los CSV depurados:
+un valor no nulo de referencia que falte en la extracción cuenta como error.
+La dificultad de lectura y la visibilidad de los datos requieren revisión humana.
 
 ## Tecnologías
 
@@ -81,7 +83,7 @@ La verdad de referencia incluye valores que no aparecen en todas las imágenes (
 
   La prueba quedó **incompleta**: las 14 últimas imágenes, todas informes de alta, no llegaron al modelo porque se agotó el límite diario de Groq (200 000 tokens al día en el nivel `on_demand`). El script las cuenta como errores, así que su resumen dice 26/40 en clasificación y 14/40 en JSON válidos. El incumplimiento no depende de ellas: Groq rechazó 12 extracciones con un 400 `json_validate_failed`, y con 12 fallos el máximo alcanzable es 28 de 40 JSON válidos, por debajo de los 36 del umbral. El coste es una cota inferior, porque las llamadas rechazadas no informan de sus tokens.
 
-  **El resultado no es definitivo.** La prueba usó los esquemas de extracción actuales, que incluyen campos de la verdad de referencia que no aparecen en las imágenes. Esos esquemas se están revisando para quitarlos, y un esquema distinto puede cambiar la tasa de rechazos. La prueba se repetirá completa con los esquemas revisados y con la cuota diaria sin gastar; el modelo se confirmará o se descartará con esas cifras.
+  **El resultado no es definitivo.** La prueba usó los esquemas anteriores a su revisión. La prueba debe repetirse completa con los esquemas revisados y con la cuota diaria sin gastar; el modelo se confirmará o se descartará con esas cifras.
 - Ruff como linter y formateador ([ADR](decisions/linter-ruff.md)), y pytest para las pruebas.
 
 ## Estructura del repositorio
@@ -121,7 +123,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
 
-Por escribir: preguntas sobre el documento (semana 4) y evaluación de la precisión (semana 5; antes hace falta el ADR sobre los campos no observables).
+Por escribir: preguntas sobre el documento (semana 4).
 
 ## Instalación y uso
 
@@ -185,6 +187,25 @@ python script/prueba_modelo.py --precio-entrada <USD/M> --precio-salida <USD/M>
 ```
 
 Gasta cuota de Groq: son 80 llamadas. En el nivel `on_demand` el límite es de 200 000 tokens al día; si se agota a mitad de la prueba, las imágenes restantes quedan como errores con un 429 en la columna `error`, y hay que descontarlas al leer el resumen.
+
+### Evaluación de métricas
+
+```bash
+python script/evaluar_metricas.py
+```
+
+Procesa una muestra reproducible de 20 imágenes por tipo y guarda en `output/`
+un CSV con clasificación, validez del JSON, conteos de campos, errores y tiempo
+total por documento. No guarda los valores de referencia ni los extraídos.
+Consume cuota y envía imágenes a Groq. La app muestra métricas equivalentes para
+los resultados de la sesión, sin ejecutar el lote automáticamente.
+
+Se comparan los campos no nulos de las referencias depuradas, ignorando
+mayúsculas y espacios. Las listas se comparan completas y en orden como un
+campo. Un documento es correcto si todos sus campos evaluables coinciden; una
+extracción sin objeto JSON se excluye del acierto de extracción. Los fallos
+sin clasificación se excluyen del acierto de clasificación. El tiempo total
+incluye reintentos y esperas; también se registran los intentos fallidos.
 
 ### Interfaz Streamlit
 

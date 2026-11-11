@@ -34,8 +34,9 @@
 - **Validación** (`src/`): comprueba que la respuesta es un JSON válido según el esquema y marca los campos ausentes.
 - **App Streamlit** (`app.py`): solo la interfaz. Carga y muestra la imagen, lanza el procesamiento, enseña los resultados, deja corregirlos, responde preguntas sobre el documento y exporta a Excel, CSV y JSON.
 - **Evaluación** (`script/`): procesa el dataset con las mismas funciones de `src/`, compara con la verdad de referencia y guarda métricas y tiempos en `output/`.
+- **Referencias depuradas** (`data/processed/`): CSV utilizados para evaluar la extracción, vinculados a las imágenes de `data/raw/`.
 
 ## Flujo entre componentes
 La persona usuaria sube una imagen en la app. La app la pasa al cliente del modelo, que la envía a Groq junto con el prompt y el esquema y recibe el tipo de documento y las entidades. La validación comprueba el JSON. La app muestra el resultado, la persona lo corrige si hace falta y lo exporta. Las preguntas en lenguaje natural siguen el mismo camino, con la pregunta en lugar del esquema.
 
-La evaluación corre aparte, sin la app: recorre `data/raw/` con las mismas funciones de `src/` y compara cada resultado con su verdad de referencia.
+La evaluación corre aparte, sin la app: recorre las imágenes de `data/raw/` y compara cada resultado con la referencia depurada de `data/processed/`. La app utiliza la misma comparación para sus resultados de sesión.

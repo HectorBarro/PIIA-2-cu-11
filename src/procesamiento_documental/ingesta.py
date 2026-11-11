@@ -15,7 +15,8 @@ from procesamiento_documental.prompts import (
 )
 
 # Válido con el paquete instalado en modo editable (`pip install -e .`).
-DEFAULT_DATA_DIR: Final = Path(__file__).resolve().parents[2] / "data" / "raw" / "Data"
+DEFAULT_DATA_DIR: Final = Path(__file__).resolve().parents[2] / "data" / "raw"
+PROCESSED_DATA_DIR: Final = Path(__file__).resolve().parents[2] / "data" / "processed"
 
 # Carpeta de imágenes y CSV de verdad de referencia de cada tipo documental.
 DATASET_LAYOUT: Final = {
@@ -54,6 +55,27 @@ def load_dataset(data_dir: Path = DEFAULT_DATA_DIR) -> list[Document]:
     for document_type, (image_dir, csv_name) in DATASET_LAYOUT.items():
         documents.extend(
             _load_ground_truth(data_dir / csv_name, data_dir / image_dir, document_type)
+        )
+    return documents
+
+
+def load_evaluation_dataset(
+    image_dir: Path = DEFAULT_DATA_DIR,
+    reference_dir: Path = PROCESSED_DATA_DIR,
+) -> list[Document]:
+    """Carga las imágenes originales y sus referencias depuradas."""
+    filenames = {
+        DOCUMENT_TYPE_BILL: "medical_bills_cleaned.csv",
+        DOCUMENT_TYPE_DISCHARGE_SUMMARY: "discharge_summaries_cleaned.csv",
+    }
+    documents = []
+    for document_type, (image_folder, _) in DATASET_LAYOUT.items():
+        documents.extend(
+            _load_ground_truth(
+                reference_dir / filenames[document_type],
+                image_dir / image_folder,
+                document_type,
+            )
         )
     return documents
 
