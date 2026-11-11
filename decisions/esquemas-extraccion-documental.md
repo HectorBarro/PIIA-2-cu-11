@@ -12,9 +12,11 @@ El sistema utilizará dos esquemas JSON independientes:
 - `bill`, definido en `src/Hospital_Bill.json`.
 - `discharge_summary`, definido en `src/Discharge_Summary.json`.
 
-Ambos esquemas mantendrán los mismos campos salvo `hospital_course`, que solo
-formará parte de `discharge_summary`, de acuerdo con los esquemas de ejemplo
-proporcionados por el dataset.
+Los esquemas tienen estructuras y campos propios para cada tipo documental.
+`bill` incluye, entre otros, `insurance`, `financials` y los campos `cpt` y
+`price` de sus procedimientos. `discharge_summary` incluye `hospital_course`,
+`medications` y procedimientos con su propia estructura. Cada esquema sigue
+los datos de referencia y los ejemplos proporcionados por el dataset.
 
 Los archivos seguirán JSON Schema Draft 2020-12 y se utilizarán para describir
 y validar las respuestas estructuradas del modelo.
