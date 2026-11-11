@@ -40,7 +40,22 @@ RETRYABLE_ERRORS: Final = (
 
 
 class ModelError(RuntimeError):
-    """La llamada al modelo falló o devolvió una respuesta inutilizable."""
+    """La llamada al modelo falló o devolvió una respuesta inutilizable.
+
+    `failed_generation` es el texto que Groq rechazó en un 400 `json_validate_failed`,
+    si lo envía. `attempts` son las llamadas hechas hasta el fallo.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        failed_generation: str | None = None,
+        attempts: int = 1,
+    ) -> None:
+        super().__init__(message)
+        self.failed_generation = failed_generation
+        self.attempts = attempts
 
 
 @dataclass(frozen=True)
@@ -104,16 +119,21 @@ class ModelClient:
                 wait_s = _retry_wait(error, attempt)
                 if attempt == self._max_attempts or wait_s is None:
                     raise ModelError(
-                        f"Groq falló tras {attempt} intento(s): {error}"
+                        f"Groq falló tras {attempt} intento(s): {error}",
+                        attempts=attempt,
                     ) from error
                 time.sleep(wait_s)
                 continue
             except groq.APIError as error:
-                raise ModelError(f"Error de la API de Groq: {error}") from error
+                raise ModelError(
+                    f"Error de la API de Groq: {error}",
+                    failed_generation=_failed_generation(error),
+                    attempts=attempt,
+                ) from error
             latency_s = time.perf_counter() - start
 
             if not response.choices or response.choices[0].message.content is None:
-                raise ModelError("Groq no devolvió contenido.")
+                raise ModelError("Groq no devolvió contenido.", attempts=attempt)
             usage = response.usage
             return ModelResponse(
                 content=response.choices[0].message.content,
@@ -161,6 +181,14 @@ def parse_classification(content: str) -> str:
             f"{', '.join(DOCUMENT_TYPES)}."
         )
     return result["document_type"]
+
+
+def _failed_generation(error: groq.APIError) -> str | None:
+    """Texto rechazado que Groq adjunta al cuerpo de un 400 `json_validate_failed`."""
+    body = error.body
+    details = body.get("error") if isinstance(body, dict) else None
+    text = details.get("failed_generation") if isinstance(details, dict) else None
+    return text if isinstance(text, str) else None
 
 
 def _retry_wait(error: groq.APIError, attempt: int) -> float | None:

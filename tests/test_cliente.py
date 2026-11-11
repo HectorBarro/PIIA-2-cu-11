@@ -1,9 +1,8 @@
 """Pruebas del cliente con respuestas simuladas de Groq, sin llamar a la API."""
 
-import json
-
 import httpx
 import pytest
+from conftest import _client, _completion
 
 from procesamiento_documental import cliente
 from procesamiento_documental.cliente import (
@@ -15,30 +14,6 @@ from procesamiento_documental.cliente import (
 from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL, DOCUMENT_TYPES
 
 IMAGE_URL = "data:image/jpeg;base64,AAAA"
-
-
-def _completion(content, prompt_tokens=100, completion_tokens=7):
-    return httpx.Response(
-        200,
-        json={
-            "id": "chatcmpl-test",
-            "object": "chat.completion",
-            "created": 0,
-            "model": "test-model",
-            "choices": [
-                {
-                    "index": 0,
-                    "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": content},
-                }
-            ],
-            "usage": {
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "total_tokens": prompt_tokens + completion_tokens,
-            },
-        },
-    )
 
 
 def _error(status_code, headers=None):
@@ -53,20 +28,6 @@ def sleeps(monkeypatch):
     waits = []
     monkeypatch.setattr(cliente.time, "sleep", waits.append)
     return waits
-
-
-def _client(responses, requests, max_attempts=3):
-    """Cliente cuyo transporte devuelve `responses` en orden y guarda las peticiones."""
-    pending = iter(responses)
-
-    def handler(request):
-        requests.append(json.loads(request.content))
-        return next(pending)
-
-    http_client = httpx.Client(transport=httpx.MockTransport(handler))
-    return ModelClient(
-        "test-key", "test-model", max_attempts=max_attempts, http_client=http_client
-    )
 
 
 def test_classify_returns_type_and_call_data(sleeps):

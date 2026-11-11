@@ -1,0 +1,103 @@
+"""Pruebas de la tubería de un documento con respuestas simuladas de Groq, sin red."""
+
+import json
+
+import httpx
+from conftest import _client, _completion
+
+from procesamiento_documental.pipeline import (
+    STAGE_CLASSIFICATION,
+    STAGE_EXTRACTION,
+    process_document,
+)
+from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL
+
+IMAGE_URL = "data:image/jpeg;base64,AAAA"
+BILL_CLASSIFICATION = '{"document_type": "bill"}'
+BILL = {
+    "hospital": {"name": "Lilavati Hospital", "address": None, "npi": None},
+    "patient": {"name": "Amit Singh", "dob": "1980-01-31", "mrn": None},
+    "diagnosis": None,
+    "icd_10": None,
+    "procedures": [{"desc": "X-ray", "cpt": "71045", "price": 120.5}],
+    "medications": None,
+    "insurance": None,
+    "financials": {
+        "total_charges": 120.5,
+        "insurance_adjustment": None,
+        "patient_responsibility": None,
+    },
+}
+
+
+def test_valid_extraction_returns_type_responses_and_validation():
+    requests = []
+    client = _client(
+        [_completion(BILL_CLASSIFICATION), _completion(json.dumps(BILL))], requests
+    )
+
+    result = process_document(client, IMAGE_URL)
+
+    assert result.document_type == DOCUMENT_TYPE_BILL
+    assert result.classification.content == BILL_CLASSIFICATION
+    assert result.extraction.content == json.dumps(BILL)
+    assert result.validation.is_valid
+    assert result.validation.data == BILL
+    assert (result.error, result.error_stage) == (None, None)
+    assert result.attempts == 2
+    assert [request["temperature"] for request in requests] == [0, 0]
+
+
+def test_invalid_classification_skips_extraction():
+    requests = []
+    client = _client([_completion('{"document_type": "invoice"}')], requests)
+
+    result = process_document(client, IMAGE_URL)
+
+    assert result.error_stage == STAGE_CLASSIFICATION
+    assert "document_type" in result.error
+    assert result.document_type is None
+    assert result.classification is None
+    assert result.extraction is None
+    assert result.validation is None
+    assert len(requests) == 1
+
+
+def test_rejected_extraction_returns_error_without_raising():
+    requests = []
+    rejection = httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": "Generated JSON does not match the expected schema.",
+                "type": "invalid_request_error",
+                "code": "json_validate_failed",
+                "failed_generation": '{"hospital:name": "Lila',
+            }
+        },
+    )
+    client = _client([_completion(BILL_CLASSIFICATION), rejection], requests)
+
+    result = process_document(client, IMAGE_URL)
+
+    assert result.error_stage == STAGE_EXTRACTION
+    assert "json_validate_failed" in result.error
+    assert result.failed_generation == '{"hospital:name": "Lila'
+    assert result.document_type == DOCUMENT_TYPE_BILL
+    assert result.classification.content == BILL_CLASSIFICATION
+    assert result.extraction is None
+    assert result.validation is None
+    assert result.attempts == 2
+    assert len(requests) == 2
+
+
+def test_extraction_that_breaks_the_schema_is_not_an_error():
+    client = _client(
+        [_completion(BILL_CLASSIFICATION), _completion('{"hospital": null}')], []
+    )
+
+    result = process_document(client, IMAGE_URL)
+
+    assert result.error is None
+    assert result.extraction.content == '{"hospital": null}'
+    assert not result.validation.is_valid

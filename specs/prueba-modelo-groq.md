@@ -1,6 +1,6 @@
 ---
 description: Script que procesa 40 imágenes del dataset con el modelo de GROQ_MODEL y mide acierto en clasificación, JSON válidos, latencia y coste para confirmar o descartar el modelo.
-state: Pendiente
+state: Hecha
 ---
 
 # Spec — Prueba del modelo de Groq
