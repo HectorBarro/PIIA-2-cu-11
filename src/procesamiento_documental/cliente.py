@@ -14,8 +14,10 @@ from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
     DOCUMENT_TYPE_DISCHARGE_SUMMARY,
     DOCUMENT_TYPES,
+    build_additional_field_request,
     build_classification_request,
     build_extraction_request,
+    build_question_request,
 )
 
 # Los esquemas están en `src/`, fuera del paquete (ADR de esquemas): esta ruta
@@ -131,6 +133,25 @@ class ModelClient:
         """Extrae las entidades con el esquema del tipo; devuelve el JSON en bruto."""
         messages, response_format = build_extraction_request(
             document_type, image_data_url, load_extraction_schema(document_type)
+        )
+        return self.complete(messages, response_format)
+
+    def answer_question(
+        self,
+        context: dict[str, object],
+        question: str,
+        history: list[dict[str, object]] | None = None,
+    ) -> ModelResponse:
+        """Responde usando el contexto JSON, sin enviar la imagen al modelo."""
+        messages, response_format = build_question_request(context, question, history)
+        return self.complete(messages, response_format)
+
+    def extract_additional_field(
+        self, document_type: str, image_data_url: str, field_name: str
+    ) -> ModelResponse:
+        """Busca en la imagen un campo adicional solicitado por el usuario."""
+        messages, response_format = build_additional_field_request(
+            document_type, image_data_url, field_name
         )
         return self.complete(messages, response_format)
 

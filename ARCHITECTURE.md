@@ -4,12 +4,12 @@
 
 ```
                  Usuario
-                    |  imagen JPEG, correcciones, preguntas
+                    |  imagen JPEG, correcciones, preguntas, campo adicional
                     v
-   +----------------------------------+   imagen + prompt + esquema   +----------------+
-   |  App Streamlit (app.py)          | ----------------------------> |                |
+   +----------------------------------+   imagen o JSON + pregunta    +----------------+
+   |  App Streamlit (src/app.py)      | ----------------------------> |                |
    |  carga, visor, edición, export   | <---------------------------- |  API de Groq   |
-   +----------------------------------+   tipo + JSON / respuesta     |  (GROQ_MODEL)  |
+   +----------------------------------+ tipo + JSON / respuesta       |  (GROQ_MODEL)  |
                     |  usa                                            |                |
                     v                                                 +----------------+
    +----------------------------------+                                       ^
@@ -32,10 +32,14 @@
 - **Cliente del modelo** (`src/`): la única pieza que habla con Groq. Monta la petición con la imagen, el prompt y el esquema; lee la clave y el modelo del entorno; gestiona los fallos de conexión y los reintentos.
 - **Prompts y esquemas** (`src/`): las categorías de clasificación (`bill`, `discharge_summary`) y el esquema JSON de las entidades, con los mismos campos que la verdad de referencia.
 - **Validación** (`src/`): comprueba que la respuesta es un JSON válido según el esquema y marca los campos ausentes.
-- **App Streamlit** (`app.py`): solo la interfaz. Carga y muestra la imagen, lanza el procesamiento, enseña los resultados, deja corregirlos, responde preguntas sobre el documento y exporta a Excel, CSV y JSON.
+- **App Streamlit** (`src/app.py`): solo la interfaz. Carga y muestra la imagen, lanza el procesamiento, enseña los resultados, deja corregirlos, responde preguntas sobre el documento y exporta a Excel, CSV y JSON.
 - **Evaluación** (`script/`): procesa el dataset con las mismas funciones de `src/`, compara con la verdad de referencia y guarda métricas y tiempos en `output/`.
 
 ## Flujo entre componentes
-La persona usuaria sube una imagen en la app. La app la pasa al cliente del modelo, que la envía a Groq junto con el prompt y el esquema y recibe el tipo de documento y las entidades. La validación comprueba el JSON. La app muestra el resultado, la persona lo corrige si hace falta y lo exporta. Las preguntas en lenguaje natural siguen el mismo camino, con la pregunta en lugar del esquema.
+La persona usuaria sube una imagen en la app. La app la pasa al cliente del modelo, que la envía a Groq junto con el prompt y el esquema y recibe el tipo de documento y las entidades. La validación comprueba el JSON. La app muestra el resultado, la persona lo corrige si hace falta y lo exporta.
+
+Las preguntas conversacionales envían a Groq solo el JSON procesado y el historial de la conversación; no vuelven a enviar la imagen. La respuesta estructurada incluye los campos de evidencia, que la integración verifica contra el JSON antes de mostrarlos. Las preguntas ajenas al documento se rechazan.
+
+La extracción de un campo adicional sí vuelve a enviar la imagen a Groq. El valor encontrado se añade a `additional_fields`, separado de `entities`, para conservar intacto el esquema del documento. Los resultados y los historiales por documento viven solo en la sesión actual de Streamlit.
 
 La evaluación corre aparte, sin la app: recorre `data/raw/` con las mismas funciones de `src/` y compara cada resultado con su verdad de referencia.

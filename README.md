@@ -110,7 +110,8 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
 
-Por escribir: preguntas sobre el documento (semana 4) y evaluación de la precisión (semana 5; antes hace falta el ADR sobre los campos no observables).
+Por escribir: evaluación de la precisión (semana 5; antes hace falta el ADR
+sobre los campos no observables).
 
 ## Instalación y uso
 
@@ -170,9 +171,10 @@ La interfaz permite elegir primero la categoría (`bills` o
 `discharge_summaries`) y después una imagen de esa carpeta, o subir documentos
 propios. También permite inspeccionar la imagen, editar la tabla de entidades y
 descargar los resultados en JSON o CSV. La clasificación y los campos extraídos
-se procesan con Groq y aparecen en la interfaz. Las bounding boxes y las
-respuestas a preguntas quedan pendientes; la interfaz no genera resultados de
-ejemplo.
+se procesan con Groq y aparecen en la interfaz. La pestaña «Consulta al
+documento» permite conversar sobre el JSON procesado y solicitar campos
+adicionales visibles en la imagen. Las bounding boxes siguen pendientes; la
+interfaz no genera resultados de ejemplo.
 
 La pestaña **Reporte de métricas** resume los 1000 documentos del dataset, indica
 cuántos se han procesado en la sesión y muestra clasificación, confianza y
@@ -184,39 +186,44 @@ documentos en lote automáticamente.
 
 #### Integración frontend-backend
 
-La interfaz contempla **2 puntos de integración**. Son funciones
+La interfaz contempla **3 funciones de integración**. Son funciones
 de Python en `src/procesamiento_documental/integraciones.py`; no hace falta crear
-dos servidores o dos APIs independientes. El backend puede implementar ambas
-funciones usando los módulos del proyecto, Groq u otros servicios:
+tres servidores o APIs independientes. Las funciones usan el cliente existente
+de Groq:
 
 | Punto de integración | Entrada del frontend | Respuesta que espera la interfaz | Uso |
 |---|---|---|---|
-| `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, confianza, duración y, opcionalmente, imagen anotada. |
-| `responder_pregunta(imagen, pregunta, resultado)` | Bytes de la imagen, texto de la pregunta y resultado del procesamiento (o `None`) | Texto de respuesta | Consulta en lenguaje natural sobre el documento. |
+| `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, duración y campos adicionales vacíos. |
+| `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Responde solo con los datos JSON y devuelve los campos que respaldan la respuesta. |
+| `extraer_campo_adicional(imagen, nombre_campo, resultado)` | Bytes de la imagen, nombre del campo y resultado procesado | Objeto con el campo y su valor | Busca un dato visible en la imagen y lo conserva separado del esquema original. |
 
 El contrato de `ResultadoProcesamiento` incluye `document_type` (`bill` o
 `discharge_summary`), `classification_confidence` (0–1 o `None`),
 `processing_seconds` (o `None`), `entities` (objeto con el esquema documental
-correspondiente) y `annotated_image` (bytes de imagen anotada o `None`). Para
-mostrar bounding boxes, el backend puede devolver la imagen ya anotada en ese
-campo; la interfaz todavía no consume coordenadas de cajas como estructura
-separada.
+correspondiente), `additional_fields` (objeto independiente con campos
+solicitados bajo demanda) y `annotated_image` (bytes de imagen anotada o
+`None`). Los campos adicionales no modifican ni invalidan `entities`.
 
-Las métricas agregadas del reporte **no requieren un tercer servicio**: la app
+La descarga JSON incluye `document_type`, `entities` y `additional_fields` por
+separado, para preservar la estructura del esquema inicial y no perder los
+valores extraídos bajo demanda.
+
+Las métricas agregadas del reporte **no requieren un servicio independiente**: la app
 las calcula con los resultados de procesamiento de la sesión y compara contra
 las etiquetas de las carpetas y los CSV locales de referencia. La navegación
 por las imágenes, la carga de ficheros, la edición y la exportación también son
-funcionalidades del frontend. Actualmente los resultados solo se conservan en
-la sesión activa de Streamlit; si se necesita historial entre sesiones o
-usuarios, habría que añadir persistencia (por ejemplo, una base de datos), que
-no forma parte de estos dos puntos mínimos.
+funcionalidades del frontend. Los resultados y las conversaciones se conservan
+solo en la sesión activa de Streamlit; el historial está separado por documento
+y no persiste al cerrar la sesión.
 
 `procesar_documento()` está conectado: codifica la imagen, ejecuta la
 clasificación y la extracción de Groq y devuelve el tipo predicho, las entidades
 y el tiempo total de procesamiento. Groq no proporciona confianza de
 clasificación, por lo que ese campo queda vacío. Los errores se muestran en la
-interfaz con la etapa que ha fallado. `responder_pregunta()` sigue lanzando
-`IntegracionPendienteError` hasta que se implemente esa funcionalidad.
+interfaz con la etapa que ha fallado. `responder_pregunta()` envía al modelo el
+JSON (no la imagen), valida que las referencias citadas existan en ese JSON y
+rechaza preguntas ajenas al documento. `extraer_campo_adicional()` sí envía la
+imagen para localizar el campo solicitado; si no está visible, muestra un error.
 
 Lanza la aplicación desde la raíz del repositorio:
 
