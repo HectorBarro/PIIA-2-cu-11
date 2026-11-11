@@ -137,6 +137,57 @@ def test_responder_pregunta_verifica_y_devuelve_citas_del_json(monkeypatch):
     assert "Hospital Central" in str(client.calls[0][1])
 
 
+def test_responder_pregunta_puede_citar_el_tipo_del_documento(monkeypatch):
+    client = FakeModelClient(
+        question_content=(
+            '{"status":"answered","answer":"Es una factura médica.",'
+            '"evidence":[{"source":"metadata","field":"document_type"}]}'
+        )
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result = {
+        "document_type": "bill",
+        "entities": {"hospital": {"name": "Hospital Central"}},
+        "additional_fields": {},
+    }
+
+    answer = integraciones.responder_pregunta(
+        "¿Es una factura o un alta médica?", result
+    )
+
+    assert answer["status"] == "answered"
+    assert answer["evidence"] == [
+        {"source": "metadata", "field": "document_type", "value": "bill"}
+    ]
+
+
+def test_responder_pregunta_puede_citar_cargos_totales_anidados(monkeypatch):
+    client = FakeModelClient(
+        question_content=(
+            '{"status":"answered","answer":"1280.5",'
+            '"evidence":[{"source":"entities",'
+            '"field":"financials.total_charges"}]}'
+        )
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result = {
+        "document_type": "bill",
+        "entities": {"financials": {"total_charges": 1280.5}},
+        "additional_fields": {},
+    }
+
+    answer = integraciones.responder_pregunta("¿Cuál ha sido el coste total?", result)
+
+    assert answer["status"] == "answered"
+    assert answer["evidence"] == [
+        {
+            "source": "entities",
+            "field": "financials.total_charges",
+            "value": 1280.5,
+        }
+    ]
+
+
 def test_responder_pregunta_admite_citas_de_campos_adicionales(monkeypatch):
     client = FakeModelClient(
         question_content=(

@@ -102,7 +102,7 @@ QUESTION_RESPONSE_SCHEMA: Final = {
                 "properties": {
                     "source": {
                         "type": "string",
-                        "enum": ["entities", "additional_fields"],
+                        "enum": ["entities", "additional_fields", "metadata"],
                     },
                     "field": {"type": "string"},
                 },

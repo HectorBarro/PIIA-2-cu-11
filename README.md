@@ -194,7 +194,7 @@ de Groq:
 | Punto de integración | Entrada del frontend | Respuesta que espera la interfaz | Uso |
 |---|---|---|---|
 | `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, duración y campos adicionales vacíos. |
-| `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Responde solo con los datos JSON y devuelve los campos que respaldan la respuesta. |
+| `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Responde solo con datos del resultado y devuelve evidencias de entidades, campos adicionales o metadatos. |
 | `extraer_campo_adicional(imagen, nombre_campo, resultado)` | Bytes de la imagen, nombre del campo y resultado procesado | Objeto con el campo y su valor | Busca un dato visible en la imagen y lo conserva separado del esquema original. |
 
 El contrato de `ResultadoProcesamiento` incluye `document_type` (`bill` o
@@ -221,9 +221,10 @@ clasificación y la extracción de Groq y devuelve el tipo predicho, las entidad
 y el tiempo total de procesamiento. Groq no proporciona confianza de
 clasificación, por lo que ese campo queda vacío. Los errores se muestran en la
 interfaz con la etapa que ha fallado. `responder_pregunta()` envía al modelo el
-JSON (no la imagen), valida que las referencias citadas existan en ese JSON y
-rechaza preguntas ajenas al documento. `extraer_campo_adicional()` sí envía la
-imagen para localizar el campo solicitado; si no está visible, muestra un error.
+resultado JSON (no la imagen), valida que las referencias citadas existan en sus
+entidades, campos adicionales o metadatos, y rechaza preguntas ajenas al
+documento. `extraer_campo_adicional()` sí envía la imagen para localizar el
+campo solicitado; si no está visible, muestra un error.
 
 Lanza la aplicación desde la raíz del repositorio:
 

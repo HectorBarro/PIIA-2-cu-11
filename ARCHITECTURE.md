@@ -38,7 +38,7 @@
 ## Flujo entre componentes
 La persona usuaria sube una imagen en la app. La app la pasa al cliente del modelo, que la envía a Groq junto con el prompt y el esquema y recibe el tipo de documento y las entidades. La validación comprueba el JSON. La app muestra el resultado, la persona lo corrige si hace falta y lo exporta.
 
-Las preguntas conversacionales envían a Groq solo el JSON procesado y el historial de la conversación; no vuelven a enviar la imagen. La respuesta estructurada incluye los campos de evidencia, que la integración verifica contra el JSON antes de mostrarlos. Las preguntas ajenas al documento se rechazan.
+Las preguntas conversacionales envían a Groq solo el resultado JSON procesado y el historial de la conversación; no vuelven a enviar la imagen. La respuesta estructurada incluye campos de evidencia, que la integración verifica contra las entidades, los campos adicionales o los metadatos del resultado antes de mostrarlos. Las preguntas ajenas al documento se rechazan.
 
 La extracción de un campo adicional sí vuelve a enviar la imagen a Groq. El valor encontrado se añade a `additional_fields`, separado de `entities`, para conservar intacto el esquema del documento. Los resultados y los historiales por documento viven solo en la sesión actual de Streamlit.
 

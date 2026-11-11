@@ -24,7 +24,7 @@ class ResultadoProcesamiento(TypedDict):
 class EvidenciaPregunta(TypedDict):
     """Campo del JSON que respalda una respuesta."""
 
-    source: Literal["entities", "additional_fields"]
+    source: Literal["entities", "additional_fields", "metadata"]
     field: str
     value: object
 
@@ -173,7 +173,7 @@ def responder_pregunta(
         if (
             not isinstance(item, dict)
             or not isinstance(item.get("source"), str)
-            or item["source"] not in {"entities", "additional_fields"}
+            or item["source"] not in {"entities", "additional_fields", "metadata"}
             or not isinstance(item.get("field"), str)
             or not item["field"].strip()
         ):
@@ -271,6 +271,10 @@ def extraer_campo_adicional(
 
 def _context_value(context: dict[str, object], source: str, field: str) -> object:
     """Resuelve una ruta citada por el modelo dentro del JSON entregado."""
+    if source == "metadata":
+        if field == "document_type":
+            return context.get(field, _MISSING)
+        return _MISSING
     if source == "additional_fields":
         additional_fields = context.get("additional_fields")
         if isinstance(additional_fields, dict):
