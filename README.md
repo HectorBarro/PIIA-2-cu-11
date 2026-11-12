@@ -125,8 +125,9 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente: falta repetir la prueba con los esquemas revisados |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente: falta la prueba manual con la API real |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
+| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Reducir la evaluación de la precisión a 24 documentos por la cuota y mostrar el último reporte en la app | 5 | Pendiente |
 
-Sin spec: la consulta al documento (semana 4) y la evaluación de la precisión (semana 5), que ya tiene su módulo de métricas y su script.
+Sin spec: la consulta al documento (semana 4).
 
 ## Instalación y uso
 
