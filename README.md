@@ -126,12 +126,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
 
-<<<<<<< HEAD
-Por escribir: evaluación de la precisión (semana 5; antes hace falta el ADR
-sobre los campos no observables).
-=======
-Por escribir: preguntas sobre el documento (semana 4) y evaluación de la precisión (semana 5), que comparará con la verdad de referencia limpia de `data/processed/`.
->>>>>>> 466b9b42a2c2498ec57a39d63c902bef884a2e22
+Por escribir: evaluación de la precisión (semana 5), que comparará con la verdad de referencia limpia de `data/processed/`.
 
 ## Instalación y uso
 
@@ -150,7 +145,7 @@ GROQ_API_KEY=tu_clave
 GROQ_MODEL=qwen/qwen3.8-27b
 ```
 
-> **Privacidad:** las imágenes se envían completas, codificadas en Base64, a la API online de Groq. No proceses documentos que no estés autorizado a compartir con ese servicio.
+> **Privacidad:** las imágenes se envían completas, codificadas en Base64, a la API online de Groq. Las consultas también envían a Groq el JSON extraído y las preguntas. No proceses ni consultes documentos que no estés autorizado a compartir con ese servicio.
 
 ### Cómo funciona el procesamiento
 
@@ -225,7 +220,7 @@ de Groq:
 | Punto de integración | Entrada del frontend | Respuesta que espera la interfaz | Uso |
 |---|---|---|---|
 | `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, duración y campos adicionales vacíos. |
-| `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Responde solo con datos del resultado y devuelve evidencias de entidades, campos adicionales o metadatos. |
+| `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Traduce la pregunta a rutas JSON, las resuelve en Python y responde con los valores encontrados y sus evidencias. |
 | `extraer_campo_adicional(imagen, nombre_campo, resultado)` | Bytes de la imagen, nombre del campo y resultado procesado | Objeto con el campo y su valor | Busca un dato visible en la imagen y lo conserva separado del esquema original. |
 
 El contrato de `ResultadoProcesamiento` incluye `document_type` (`bill` o
@@ -251,11 +246,19 @@ y no persiste al cerrar la sesión.
 clasificación y la extracción de Groq y devuelve el tipo predicho, las entidades
 y el tiempo total de procesamiento. Groq no proporciona confianza de
 clasificación, por lo que ese campo queda vacío. Los errores se muestran en la
-interfaz con la etapa que ha fallado. `responder_pregunta()` envía al modelo el
-resultado JSON (no la imagen), valida que las referencias citadas existan en sus
-entidades, campos adicionales o metadatos, y rechaza preguntas ajenas al
-documento. `extraer_campo_adicional()` sí envía la imagen para localizar el
-campo solicitado; si no está visible, muestra un error.
+interfaz con la etapa que ha fallado.
+
+`responder_pregunta()` envía el prompt base, el JSON procesado, el historial
+reciente y la pregunta (no la imagen). Groq devuelve una intención y las rutas
+JSON candidatas, no una respuesta factual. Python comprueba que las rutas
+existan, obtiene sus valores y redacta la respuesta con esos valores; así, el
+modelo no puede cambiar el dato al parafrasearlo. Si falta un valor o la
+pregunta es ambigua, el chat pide una aclaración y puede sugerir rutas como
+`hospital.name`. Las preguntas ajenas al documento se rechazan. Este flujo solo
+recupera valores explícitos del JSON: no calcula ni deduce datos.
+
+`extraer_campo_adicional()` sí envía la imagen para localizar el campo
+solicitado; si no está visible, muestra un error.
 
 Lanza la aplicación desde la raíz del repositorio:
 

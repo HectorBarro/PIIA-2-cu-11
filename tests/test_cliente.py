@@ -59,30 +59,6 @@ def test_extract_sends_schema_of_document_type(document_type):
     assert sent_format["schema"] == load_extraction_schema(document_type)
 
 
-<<<<<<< HEAD
-def test_answer_question_sends_only_json_context():
-    requests = []
-    client = _client(
-        [
-            _completion(
-                '{"status":"answered","answer":"Hospital Central",'
-                '"evidence":[{"source":"entities","field":"hospital"}]}'
-            )
-        ],
-        requests,
-    )
-    context = {"entities": {"hospital": "Hospital Central"}}
-
-    response = client.answer_question(context, "Which hospital?")
-
-    assert response.content.startswith('{"status":"answered"')
-    request = requests[0]
-    assert "Hospital Central" in request["messages"][1]["content"]
-    assert isinstance(request["messages"][1]["content"], str)
-    assert "image_url" not in request["messages"][1]["content"]
-    assert request["response_format"]["json_schema"]["name"] == "document_question"
-
-
 def test_extract_additional_field_sends_image_and_field_name():
     requests = []
     client = _client([_completion('{"found":true,"value":"Room 10"}')], requests)
@@ -98,6 +74,7 @@ def test_extract_additional_field_sends_image_and_field_name():
         request["response_format"]["json_schema"]["name"]
         == "additional_field_extraction"
     )
+
 
 def test_all_calls_send_temperature_zero():
     requests = []

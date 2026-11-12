@@ -6,7 +6,7 @@
                  Usuario
                     |  imagen JPEG, correcciones, preguntas, campo adicional
                     v
-   +----------------------------------+   imagen o JSON + pregunta    +----------------+
+   +----------------------------------+   imagen / JSON + pregunta    +----------------+
    |  App Streamlit (src/app.py)      | ----------------------------> |                |
    |  carga, visor, edición, export   | <---------------------------- |  API de Groq   |
    +----------------------------------+ tipo + JSON / respuesta       |  (GROQ_MODEL)  |
@@ -33,13 +33,13 @@
 - **Prompts y esquemas** (`src/`): las categorías de clasificación (`bill`, `discharge_summary`) y el esquema JSON de las entidades, con los mismos campos que la verdad de referencia.
 - **Validación** (`src/`): comprueba que la respuesta es un JSON válido según el esquema y marca los campos ausentes.
 - **App Streamlit** (`src/app.py`): solo la interfaz. Carga y muestra la imagen, lanza el procesamiento, enseña los resultados, deja corregirlos, responde preguntas sobre el documento y exporta a Excel, CSV y JSON.
-- **Evaluación** (`script/`): procesa el dataset con las mismas funciones de `src/`, compara con la verdad de referencia y guarda métricas y tiempos en `output/`.
+- **Evaluación** (`script/`): procesa el dataset con las mismas funciones de `src/`, compara con la verdad de referencia y guarda métricas en `output/`.
 
 ## Flujo entre componentes
 La persona usuaria sube una imagen en la app. La app la pasa al cliente del modelo, que la envía a Groq junto con el prompt y el esquema y recibe el tipo de documento y las entidades. La validación comprueba el JSON. La app muestra el resultado, la persona lo corrige si hace falta y lo exporta.
 
-Las preguntas conversacionales envían a Groq solo el resultado JSON procesado y el historial de la conversación; no vuelven a enviar la imagen. La respuesta estructurada incluye campos de evidencia, que la integración verifica contra las entidades, los campos adicionales o los metadatos del resultado antes de mostrarlos. Las preguntas ajenas al documento se rechazan.
+Las preguntas conversacionales envían a Groq el prompt base, el resultado JSON procesado, la pregunta y el historial reciente; no vuelven a enviar la imagen. Groq traduce la pregunta a una intención y rutas JSON candidatas, sin generar valores ni respuestas factuales. La integración resuelve las rutas en Python, verifica que existan y crea la respuesta a partir de sus valores. Si la pregunta es ambigua o falta un valor, solicita aclaración y puede sugerir rutas existentes. Las preguntas ajenas al documento se rechazan. El chat no calcula ni deduce valores.
 
 La extracción de un campo adicional sí vuelve a enviar la imagen a Groq. El valor encontrado se añade a `additional_fields`, separado de `entities`, para conservar intacto el esquema del documento. Los resultados y los historiales por documento viven solo en la sesión actual de Streamlit.
 
-La evaluación corre aparte, sin la app: recorre `data/raw/` con las mismas funciones de `src/` y compara cada resultado con su verdad de referencia.
+La evaluación del procesamiento corre aparte, sin la app: recorre muestras de `data/raw/` con las mismas funciones de `src/` y compara los resultados con su verdad de referencia.

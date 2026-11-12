@@ -19,6 +19,7 @@ class FakeModelClient:
         classification_error=None,
         extraction_content=None,
         question_content=None,
+        batch_question_content=None,
         additional_field_content=None,
     ):
         self.classification_error = classification_error
@@ -26,6 +27,11 @@ class FakeModelClient:
         self.question_content = question_content or (
             '{"status":"answered","answer":"Hospital Central",'
             '"evidence":[{"source":"entities","field":"hospital"}]}'
+        )
+        self.batch_question_content = batch_question_content or (
+            '{"answers":[{"id":"hospital","status":"answered",'
+            '"answer":"Hospital Central","evidence":['
+            '{"source":"entities","field":"hospital.name"}]}]}'
         )
         self.additional_field_content = additional_field_content or (
             '{"found":true,"value":"Habitación 12"}'
@@ -45,6 +51,10 @@ class FakeModelClient:
     def answer_question(self, context, question, history):
         self.calls.append(("answer_question", context, question, history))
         return ModelResponse(self.question_content, 0.1, 10, 2, 1)
+
+    def answer_questions(self, context, questions):
+        self.calls.append(("answer_questions", context, questions))
+        return ModelResponse(self.batch_question_content, 0.1, 10, 2, 1)
 
     def extract_additional_field(self, document_type, image_data_url, field_name):
         self.calls.append(
@@ -135,6 +145,66 @@ def test_responder_pregunta_verifica_y_devuelve_citas_del_json(monkeypatch):
     }
     assert client.calls[0][0] == "answer_question"
     assert "Hospital Central" in str(client.calls[0][1])
+
+
+def test_responder_preguntas_consulta_un_lote_y_devuelve_resultados_en_orden():
+    client = FakeModelClient(
+        batch_question_content=(
+            '{"answers":['
+            '{"id":"weather","status":"out_of_scope","answer":"Soleado",'
+            '"evidence":[]},'
+            '{"id":"hospital","status":"answered","answer":"Hospital Central",'
+            '"evidence":[{"source":"entities","field":"hospital.name"}]}]}'
+        )
+    )
+    questions = [
+        {"id": "hospital", "question": "¿De qué hospital es?"},
+        {"id": "weather", "question": "¿Qué tiempo hace?"},
+    ]
+    result = {
+        "document_type": "bill",
+        "entities": {"hospital": {"name": "Hospital Central"}},
+        "additional_fields": {},
+    }
+
+    answers = integraciones.responder_preguntas(questions, result, model_client=client)
+
+    assert [answer["id"] for answer in answers] == ["hospital", "weather"]
+    assert answers[0] == {
+        "id": "hospital",
+        "status": "answered",
+        "answer": "Hospital Central",
+        "evidence": [
+            {
+                "source": "entities",
+                "field": "hospital.name",
+                "value": "Hospital Central",
+            }
+        ],
+    }
+    assert answers[1]["status"] == "out_of_scope"
+    assert [call[0] for call in client.calls] == ["answer_questions"]
+
+
+def test_responder_preguntas_rechaza_ids_que_no_corresponden_al_lote():
+    client = FakeModelClient(
+        batch_question_content=(
+            '{"answers":[{"id":"unexpected","status":"missing",'
+            '"answer":"","evidence":[]}]}'
+        )
+    )
+    result = {
+        "document_type": "bill",
+        "entities": {"hospital": {"name": "Hospital Central"}},
+        "additional_fields": {},
+    }
+
+    with pytest.raises(ErrorProcesamiento, match="cada pregunta del lote"):
+        integraciones.responder_preguntas(
+            [{"id": "hospital", "question": "¿Qué hospital?"}],
+            result,
+            model_client=client,
+        )
 
 
 def test_responder_pregunta_puede_citar_el_tipo_del_documento(monkeypatch):
