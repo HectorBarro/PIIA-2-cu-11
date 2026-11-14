@@ -71,6 +71,131 @@ def test_processed_document_shows_validation_and_tables(app):
     assert len(app.dataframe[1].value) == len(entities["procedures"])
 
 
+def _processed(document, entities):
+    """Resultado de un documento ya procesado, como lo guarda la app en la sesión."""
+    content = json.dumps(entities)
+    return {
+        "document_type": document.document_type,
+        "processing_seconds": 3.0,
+        "entities": entities,
+        "validation": validate_extraction(document.document_type, content),
+        "classification": ModelResponse("{}", 1.0, 100, 7, 1),
+        "extraction": ModelResponse(content, 2.0, 200, 90, 1),
+        "error": None,
+        "error_stage": None,
+        "additional_fields": {},
+    }
+
+
+def _fail_if_called(*_args, **_kwargs):
+    raise AssertionError("No se debe llamar a Groq.")
+
+
+def test_valid_result_can_be_marked_as_validated_without_calling_groq(app, monkeypatch):
+    monkeypatch.setattr(
+        "procesamiento_documental.integraciones.procesar_documento", _fail_if_called
+    )
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert not _button(app, "Marcar como validado").disabled
+    assert not app.session_state["document_reviews"][key]["validated"]
+    assert any("Pendiente de validación" in item.value for item in app.caption)
+
+    _button(app, "Marcar como validado").click().run()
+
+    assert not app.exception
+    assert app.session_state["document_reviews"][key]["validated"]
+    assert any("Validado por una persona" in item.value for item in app.success)
+
+
+def test_invalid_result_cannot_be_marked_as_validated(app):
+    document = load_dataset()[0]
+    entities = {
+        **document.ground_truth,
+        "patient": {**document.ground_truth["patient"], "dob": "03/11/1978"},
+    }
+    app.session_state["document_results"] = {
+        str(document.image_path.resolve()): _processed(document, entities)
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert any("patient.dob" in item.value for item in app.warning)
+    assert _button(app, "Marcar como validado").disabled
+    assert not any("Validado por una persona" in item.value for item in app.success)
+
+
+def test_returning_to_a_document_shows_its_edited_tables(app):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    edited = {
+        **document.ground_truth,
+        "patient": {**document.ground_truth["patient"], "mrn": "MRN-CORREGIDO"},
+    }
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    # Lo que queda en la sesión al cambiar de documento: el JSON corregido y la
+    # marca, sin el estado de los editores.
+    app.session_state["document_reviews"] = {
+        key: {"id": 1, "entities": edited, "validated": True}
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert "MRN-CORREGIDO" in set(app.dataframe[0].value["valor"])
+    review = app.session_state["document_reviews"][key]
+    assert review["entities"] == edited
+    assert review["validated"]
+    assert any("Validado por una persona" in item.value for item in app.success)
+
+
+def test_edited_json_is_shown_and_is_what_the_chat_receives(app, monkeypatch):
+    received = []
+
+    def answer(_question, result, _history):
+        received.append(result)
+        return {"status": "answered", "answer": "Sí.", "evidence": []}
+
+    monkeypatch.setattr(
+        "procesamiento_documental.integraciones.responder_pregunta", answer
+    )
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    added = dict.fromkeys(document.ground_truth["procedures"][0])
+    added["desc"] = "Procedimiento añadido"
+    edited = {
+        **document.ground_truth,
+        "procedures": [*document.ground_truth["procedures"][1:], added],
+    }
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_reviews"] = {
+        key: {"id": 1, "entities": edited, "validated": False}
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert json.loads(app.json[0].value) == edited
+
+    app.get("chat_input")[0].set_value("¿Qué procedimientos hay?").run()
+
+    assert not app.exception
+    assert received[0]["entities"] == edited
+    assert received[0]["document_type"] == document.document_type
+
+
 def test_failed_extraction_shows_its_stage_without_tables(app):
     document = load_dataset()[0]
     app.session_state["document_results"] = {

@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app muestra el tipo, la validación y las entidades en tablas y responde preguntas sobre el documento. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Los esquemas ya están revisados: falta repetir la prueba con ellos antes de confirmar o descartar el modelo.
+> **Estado (13-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas. La app muestra el tipo, la validación y las entidades en tablas editables, deja marcar el resultado como validado por una persona y responde preguntas sobre el documento. Falta la exportación. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Los esquemas ya están revisados: falta repetir la prueba con ellos antes de confirmar o descartar el modelo.
 
 ## Qué es
 
@@ -124,7 +124,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
 | [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente: falta repetir la prueba con los esquemas revisados |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente: falta la prueba manual con la API real |
-| [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
+| [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente: hechas la edición y la validación humana; falta la exportación y la prueba manual con la API real |
 | [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Reducir la evaluación de la precisión a 24 documentos por la cuota y mostrar el último reporte en la app | 5 | Pendiente |
 
 Sin spec: la consulta al documento (semana 4).
@@ -167,7 +167,7 @@ Las dos llamadas piden salida estructurada con `response_format` de tipo `json_s
 | `validacion.py` | `validate_extraction()` comprueba el JSON de extracción contra el esquema de su tipo, formatos incluidos, y lista las rutas de los campos ausentes (`null` o lista vacía). Solo informa: no corrige el JSON, y una respuesta mala del modelo no lanza excepciones. |
 | `pipeline.py` | `process_document()` encadena la clasificación, la extracción y la validación de una imagen y devuelve un `DocumentResult`. Ningún fallo del modelo sale como excepción: queda anotado con su etapa (`classification` o `extraction`). |
 | `metricas.py` | `compare_extraction()` compara una extracción con su verdad de referencia y cuenta los campos evaluables, los correctos y los ausentes. |
-| `tablas.py` | `entities_to_tables()` reparte el JSON de extracción en las tablas del tipo de documento: `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. |
+| `tablas.py` | `entities_to_tables()` reparte el JSON de extracción en las tablas del tipo de documento: `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. `tables_to_entities()` es su inversa: reconstruye el JSON desde las tablas, ya editadas, con el tipo que el esquema da a cada campo. `validate_tables()` valida ese JSON con `validate_extraction()`. |
 | `integraciones.py` | Las funciones que usa la app: `procesar_documento()` traduce el resultado de la tubería, `responder_pregunta()` responde sobre el JSON procesado y `extraer_campo_adicional()` busca en la imagen un campo pedido bajo demanda. |
 
 ### Pruebas
@@ -206,16 +206,17 @@ La comparación es `compare_extraction()` de `metricas.py`: compara los campos n
 
 ### Interfaz Streamlit
 
-`src/app.py` solo contiene presentación: la conversión a tablas, la validación y las llamadas a Groq viven en `procesamiento_documental`.
+`src/app.py` solo contiene presentación: la conversión entre el JSON y las tablas, la validación y las llamadas a Groq viven en `procesamiento_documental`.
 
 - **Documentos:** se elige una imagen del dataset local, por tipo, o se suben ficheros JPEG propios, que no se guardan en disco. Si el contenido de un fichero no es un JPEG, la app lo dice y no deja procesarlo.
-- **Pestaña «Documento»:** muestra la imagen y, tras pulsar «Procesar documento», el tipo predicho, si el JSON cumple el esquema (con los errores si no), los campos ausentes, las tablas de solo lectura del tipo de documento, la latencia y los tokens de cada llamada y el JSON en bruto. Las tablas son `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. Si el modelo falla, se muestra el error con su etapa (clasificación o extracción), sin trazas de Python.
-- **Pestaña «Consulta al documento»:** permite conversar sobre el JSON procesado y pedir campos adicionales visibles en la imagen.
+- **Pestaña «Documento»:** muestra la imagen y, tras pulsar «Procesar documento», el tipo predicho, si el JSON cumple el esquema (con los errores si no), los campos ausentes, las tablas editables del tipo de documento, el JSON editado, la latencia y los tokens de cada llamada y el JSON en bruto que devolvió el modelo, que no cambia al editar. Las tablas son `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. Si el modelo falla, se muestra el error con su etapa (clasificación o extracción), sin trazas de Python.
+- **Edición y validación humana:** en `campos` se corrige la columna `valor`; la columna `campo` no se edita. En `procedimientos` y `medicamentos` se pueden además añadir y borrar filas. Tras cada cambio la app reconstruye el JSON con `tables_to_entities()` y lo valida contra el esquema de su tipo: los errores, con la ruta del campo, y los campos ausentes aparecen sobre las tablas. Una celda vacía es `null`, una tabla de lista sin filas es `null` y un número escrito como texto se guarda como número; los códigos (`cpt`, `npi`) son texto y conservan los ceros a la izquierda. El botón «Marcar como validado» solo está activo si el JSON editado es válido, y cualquier edición posterior lo deja otra vez como no validado. Editar no llama a Groq.
+- **Pestaña «Consulta al documento»:** permite conversar sobre el JSON del documento, con las correcciones hechas en la pestaña «Documento», y pedir campos adicionales visibles en la imagen.
 - **Pestaña «Reporte de métricas»:** resume los 1000 documentos del dataset, cuántos se han procesado en la sesión, el acierto de clasificación frente al tipo del dataset y los tiempos. Un documento cuya clasificación falló aparece como «Error» y no cuenta en el acierto.
 
-Si faltan `GROQ_API_KEY` o `GROQ_MODEL`, la app indica qué variable configurar y desactiva el procesamiento; se puede seguir navegando por los documentos. Los resultados y las conversaciones se conservan solo en la sesión activa de Streamlit: volver a un documento ya procesado muestra su resultado sin llamar a Groq.
+Si faltan `GROQ_API_KEY` o `GROQ_MODEL`, la app indica qué variable configurar y desactiva el procesamiento; se puede seguir navegando por los documentos. Los resultados, las correcciones y las conversaciones se conservan solo en la sesión activa de Streamlit: volver a un documento ya procesado muestra su resultado, con lo que se haya corregido y su marca de validación, sin llamar a Groq. Volver a procesar un documento descarta sus correcciones. La app guarda la revisión de cada documento en `st.session_state["document_reviews"]`, con el JSON corregido (`entities`) y la marca (`validated`).
 
-La edición de las entidades y la exportación no están todavía en la app: las añade [`specs/edicion-exportacion.md`](specs/edicion-exportacion.md). La comparación de los campos extraídos con la verdad de referencia no está en la app: la hace `script/evaluar_metricas.py`.
+La exportación no está todavía en la app: la añade la segunda parte de [`specs/edicion-exportacion.md`](specs/edicion-exportacion.md). La consulta al documento responde con el JSON corregido, esté o no marcado como validado; las respuestas anteriores a una corrección se quedan en el historial como estaban. La comparación de los campos extraídos con la verdad de referencia no está en la app: la hace `script/evaluar_metricas.py`.
 
 #### Integración frontend-backend
 
