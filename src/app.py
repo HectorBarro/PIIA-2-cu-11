@@ -2,12 +2,15 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
+from procesamiento_documental.cliente import ModelClient
+from procesamiento_documental.ingesta import is_jpeg, load_dataset
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
     IntegracionPendienteError,
@@ -15,15 +18,28 @@ from procesamiento_documental.integraciones import (
     procesar_documento,
     responder_pregunta,
 )
+from procesamiento_documental.pipeline import STAGE_CLASSIFICATION, STAGE_EXTRACTION
+from procesamiento_documental.prompts import (
+    DOCUMENT_TYPE_BILL,
+    DOCUMENT_TYPE_DISCHARGE_SUMMARY,
+)
+from procesamiento_documental.tablas import entities_to_tables
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "raw"
-GROUND_TRUTH_DIR = Path(__file__).resolve().parents[1] / "data" / "processed"
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-DOCUMENT_DIRECTORIES = {
-    "Factura médica": DATA_DIR / "bills",
-    "Informe de alta": DATA_DIR / "discharge_summaries",
+
+DOCUMENT_TYPE_LABELS = {
+    DOCUMENT_TYPE_BILL: "Factura médica",
+    DOCUMENT_TYPE_DISCHARGE_SUMMARY: "Informe de alta",
 }
-SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+STAGE_LABELS = {
+    STAGE_CLASSIFICATION: "clasificación",
+    STAGE_EXTRACTION: "extracción",
+}
+TABLE_TITLES = {
+    "campos": "Campos",
+    "procedimientos": "Procedimientos",
+    "medicamentos": "Medicamentos",
+}
 
 st.set_page_config(
     page_title="Procesamiento documental",
@@ -49,138 +65,125 @@ st.markdown(
 )
 
 
-def _document_files(category: str) -> list[Path]:
-    """Devuelve las imágenes de una categoría del dataset, ordenadas por nombre."""
-    directory = DOCUMENT_DIRECTORIES[category]
-    if not directory.exists():
-        return []
-    return [
-        path
-        for path in sorted(directory.rglob("*"))
-        if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
-    ]
+@st.cache_resource
+def _model_client() -> ModelClient:
+    return ModelClient.from_env()
 
 
 @st.cache_data
-def _ground_truth() -> dict[str, dict[str, object]]:
-    reference_data = {}
-    source_files = {
-        "bill": GROUND_TRUTH_DIR / "medical_bills_cleaned.csv",
-        "discharge_summary": GROUND_TRUTH_DIR / "discharge_summaries_cleaned.csv",
+def _dataset_documents() -> dict[str, list[str]]:
+    """Rutas de las imágenes del dataset local, agrupadas por tipo documental."""
+    documents: dict[str, list[str]] = {
+        document_type: [] for document_type in DOCUMENT_TYPE_LABELS
     }
-    for document_type, csv_path in source_files.items():
-        if not csv_path.exists():
-            raise FileNotFoundError(
-                f"No se encuentra el archivo de referencia {csv_path}."
-            )
-        rows = pd.read_csv(csv_path)
-        for row in rows.to_dict(orient="records"):
-            reference_data[row["filename"]] = {
-                "document_type": document_type,
-                "entities": json.loads(row["json_data"]),
-            }
-    return reference_data
-
-
-def _flatten_entities(
-    value: dict[str, object], prefix: str = ""
-) -> list[dict[str, str]]:
-    rows = []
-    for key, item in value.items():
-        field = f"{prefix}.{key}" if prefix else key
-        if isinstance(item, dict) and item:
-            rows.extend(_flatten_entities(item, field))
-        else:
-            display_value = (
-                json.dumps(item, ensure_ascii=False)
-                if isinstance(item, (dict, list))
-                else ""
-                if item is None
-                else str(item)
-            )
-            rows.append({"Campo": field, "Valor": display_value})
-    return rows
-
-
-def _flatten_metric_fields(
-    value: dict[str, object], prefix: str = ""
-) -> dict[str, object]:
-    fields = {}
-    for key, item in value.items():
-        field = f"{prefix}.{key}" if prefix else key
-        if isinstance(item, dict) and item:
-            fields.update(_flatten_metric_fields(item, field))
-        else:
-            fields[field] = item
-    return fields
-
-
-def _normalize_metric_value(value: object) -> object:
-    if isinstance(value, str):
-        return " ".join(value.split()).casefold()
-    if isinstance(value, list):
-        return [_normalize_metric_value(item) for item in value]
-    if isinstance(value, dict):
-        return {
-            key: _normalize_metric_value(item) for key, item in sorted(value.items())
-        }
-    return value
-
-
-def _value_from_editor(value: str, original: object) -> object:
-    if isinstance(original, str):
-        return value
-    if original is None:
-        return None if not value.strip() else value
-    if isinstance(original, bool):
-        if value.lower() not in {"true", "false"}:
-            raise ValueError(f"El valor {value!r} debe ser true o false.")
-        return value.lower() == "true"
-    if isinstance(original, int):
-        return int(value)
-    if isinstance(original, float):
-        return float(value)
-    if isinstance(original, (dict, list)):
-        parsed = json.loads(value)
-        if not isinstance(parsed, type(original)):
-            raise ValueError("El valor debe conservar el tipo JSON original.")
-        return parsed
-    return value
-
-
-def _edited_entities(
-    edited_rows: pd.DataFrame, original: dict[str, object]
-) -> dict[str, object]:
-    entities: dict[str, object] = {}
-    for row in edited_rows.to_dict(orient="records"):
-        field = row["Campo"]
-        parts = field.split(".")
-        original_value: object = original
-        for part in parts:
-            if not isinstance(original_value, dict) or part not in original_value:
-                raise ValueError(f"El campo {field!r} no pertenece al resultado.")
-            original_value = original_value[part]
-        new_value = _value_from_editor(row["Valor"], original_value)
-
-        current = entities
-        for part in parts[:-1]:
-            nested = current.setdefault(part, {})
-            if not isinstance(nested, dict):
-                raise ValueError(f"No se puede reconstruir el campo {field!r}.")
-            current = nested
-        current[parts[-1]] = new_value
-    return entities
+    for document in load_dataset():
+        documents[document.document_type].append(str(document.image_path.resolve()))
+    return documents
 
 
 def _format_document_type(document_type: object) -> str:
-    return {
-        "bill": "Factura médica",
-        "discharge_summary": "Informe de alta",
-    }.get(document_type, "Sin clasificar")
+    return DOCUMENT_TYPE_LABELS.get(document_type, "Sin clasificar")
 
+
+def _show_result(result: dict) -> None:
+    """Muestra el resultado de un documento: tipo, validación, tablas y llamadas."""
+    if result.get("error"):
+        stage = STAGE_LABELS.get(result.get("error_stage"), "proceso")
+        st.error(f"Error en la {stage}: {result['error']}")
+
+    document_type = result.get("document_type")
+    st.markdown(f"**Tipo de documento:** {_format_document_type(document_type)}")
+
+    validation = result.get("validation")
+    if validation is not None:
+        if validation.is_valid:
+            st.success("El JSON extraído cumple el esquema.")
+        else:
+            errors = "\n".join(f"- {error}" for error in validation.errors)
+            st.warning(f"El JSON extraído no cumple el esquema:\n{errors}")
+
+    entities = result.get("entities")
+    if isinstance(entities, dict):
+        missing_fields = ", ".join(f"`{field}`" for field in validation.missing_fields)
+        st.markdown(f"**Campos ausentes:** {missing_fields or 'ninguno'}")
+        for name, table in entities_to_tables(document_type, entities).items():
+            st.markdown(f"##### {TABLE_TITLES[name]}")
+            st.dataframe(table, hide_index=True, width="stretch")
+
+    calls = [
+        {
+            "Llamada": label.capitalize(),
+            "Latencia (s)": round(response.latency_s, 2),
+            "Tokens de entrada": response.input_tokens,
+            "Tokens de salida": response.output_tokens,
+            "Intentos": response.attempts,
+        }
+        for label, response in (
+            (STAGE_LABELS[STAGE_CLASSIFICATION], result.get("classification")),
+            (STAGE_LABELS[STAGE_EXTRACTION], result.get("extraction")),
+        )
+        if response is not None
+    ]
+    if calls:
+        st.markdown("##### Llamadas al modelo")
+        st.dataframe(pd.DataFrame(calls), hide_index=True, width="stretch")
+
+    extraction = result.get("extraction")
+    if extraction is not None:
+        with st.expander("JSON en bruto"):
+            st.code(extraction.content, language="json")
+
+
+def _report_row(
+    name: str, origin: str, expected_type: str | None, result: object
+) -> dict[str, object]:
+    """Fila del reporte de un documento, esté procesado o no."""
+    if not isinstance(result, dict):
+        state, outcome = "Pendiente", "Pendiente"
+    elif result.get("error_stage") == STAGE_CLASSIFICATION:
+        state, outcome = "Error", "Sin clasificar"
+    elif expected_type is None:
+        state, outcome = "Procesado", "Sin referencia"
+    else:
+        correct = result.get("document_type") == expected_type
+        state, outcome = "Procesado", "Correcta" if correct else "Incorrecta"
+    processed = isinstance(result, dict)
+    return {
+        "Documento": name,
+        "Origen": origin,
+        "Tipo esperado": (
+            _format_document_type(expected_type) if expected_type else "No disponible"
+        ),
+        "Clasificación": _format_document_type(
+            result.get("document_type") if processed else None
+        ),
+        "Estado": state,
+        "Resultado": outcome,
+        "Tiempo (s)": result.get("processing_seconds") if processed else None,
+    }
+
+
+client = None
+configuration_error = None
+try:
+    client = _model_client()
+except RuntimeError as error:
+    configuration_error = str(error)
+
+dataset_documents: dict[str, list[str]] = {}
+dataset_error = None
+try:
+    dataset_documents = _dataset_documents()
+except (OSError, ValueError, KeyError) as error:
+    dataset_error = str(error)
 
 st.title("Procesamiento documental")
 st.caption("Clasificación, extracción de datos y consulta de documentos médicos.")
+if configuration_error:
+    st.error(
+        f"{configuration_error} Añádela al fichero `.env` de la raíz del proyecto "
+        "para poder procesar documentos."
+    )
 
 with st.sidebar:
     st.header("Documentos")
@@ -195,25 +198,31 @@ with st.sidebar:
     image_bytes = None
 
     if source == "Dataset local":
-        category = st.selectbox("Tipo de documento", tuple(DOCUMENT_DIRECTORIES))
-        available_documents = _document_files(category)
-        if available_documents:
-            selected_path = st.selectbox(
-                "Selecciona una imagen",
-                available_documents,
-                format_func=lambda path: path.name,
+        if dataset_error:
+            st.warning(
+                f"No se ha podido cargar el dataset local: {dataset_error} "
+                "Puedes subir documentos propios."
             )
-            document_key = str(selected_path.resolve())
+        else:
+            category = st.selectbox(
+                "Tipo de documento",
+                tuple(DOCUMENT_TYPE_LABELS),
+                format_func=_format_document_type,
+            )
+            selected_path = Path(
+                st.selectbox(
+                    "Selecciona una imagen",
+                    dataset_documents[category],
+                    format_func=lambda path: Path(path).name,
+                )
+            )
+            document_key = str(selected_path)
             document_name = selected_path.name
             image_bytes = selected_path.read_bytes()
-        else:
-            directory = DOCUMENT_DIRECTORIES[category]
-            folder_name = directory.relative_to(DATA_DIR)
-            st.info(f"No hay imágenes disponibles en `{folder_name}`.")
     else:
         uploaded_documents = st.file_uploader(
-            "Selecciona uno o varios documentos",
-            type=["jpg", "jpeg", "png"],
+            "Selecciona uno o varios documentos JPEG",
+            type=["jpg", "jpeg"],
             accept_multiple_files=True,
         )
         if uploaded_documents:
@@ -230,6 +239,7 @@ with st.sidebar:
 
     st.divider()
     st.subheader("Métricas")
+    st.caption(f"Modelo: `{os.getenv('GROQ_MODEL') or 'sin configurar'}`")
     current_result = (
         st.session_state.get("document_results", {}).get(document_key)
         if document_key
@@ -240,11 +250,6 @@ with st.sidebar:
             "Clasificación",
             _format_document_type(current_result.get("document_type")),
         )
-        confidence = current_result.get("classification_confidence")
-        st.metric(
-            "Confianza",
-            f"{confidence:.1%}" if isinstance(confidence, (int, float)) else "—",
-        )
         elapsed = current_result.get("processing_seconds")
         st.metric(
             "Tiempo de proceso",
@@ -252,9 +257,8 @@ with st.sidebar:
         )
     else:
         st.metric("Clasificación", "Pendiente")
-        st.metric("Confianza", "—")
         st.metric("Tiempo de proceso", "—")
-        st.caption("Las métricas aparecerán al conectar el servicio de procesamiento.")
+        st.caption("Las métricas aparecerán al procesar el documento.")
 
     if document_name:
         st.caption(f"Documento activo: **{document_name}**")
@@ -267,73 +271,26 @@ with document_tab:
     if image_bytes is None:
         st.info("Selecciona un documento en el panel lateral para empezar.")
     else:
-        result = current_result if isinstance(current_result, dict) else {}
         st.subheader(document_name or "Documento")
-        classification = _format_document_type(result.get("document_type"))
-        st.markdown(f"**Clasificación:** {classification}")
+        image_is_jpeg = is_jpeg(image_bytes)
 
         image_column, extraction_column = st.columns(2, gap="large")
         with image_column:
-            st.markdown("#### Imagen y puntos clave")
-            annotated_image = result.get("annotated_image")
-            if isinstance(annotated_image, bytes):
-                st.image(annotated_image, width="stretch")
-            else:
+            st.markdown("#### Imagen")
+            if image_is_jpeg:
                 st.image(image_bytes, width="stretch")
-                st.caption(
-                    "La imagen anotada aparecerá cuando el backend proporcione "
-                    "las bounding boxes."
+            else:
+                st.error(
+                    "El fichero no es un JPEG: su contenido no corresponde a una "
+                    "imagen JPEG, aunque tenga esa extensión."
                 )
 
         with extraction_column:
             st.markdown("#### Datos extraídos")
-            entities = result.get("entities")
-            if isinstance(entities, dict) and entities:
-                editor_data = pd.DataFrame(_flatten_entities(entities))
-                edited_data = st.data_editor(
-                    editor_data,
-                    hide_index=True,
-                    width="stretch",
-                    disabled=["Campo"],
-                    column_config={
-                        "Campo": st.column_config.TextColumn("Campo"),
-                        "Valor": st.column_config.TextColumn("Valor"),
-                    },
-                    key=f"entities_{document_key}",
-                )
-                try:
-                    edited_entities = _edited_entities(edited_data, entities)
-                except (TypeError, ValueError, json.JSONDecodeError) as error:
-                    st.error(f"No se pueden guardar los cambios: {error}")
-                else:
-                    document_json = {
-                        "document_type": result.get("document_type"),
-                        "entities": edited_entities,
-                        "additional_fields": result.get("additional_fields", {}),
-                    }
-                    json_bytes = json.dumps(
-                        document_json, ensure_ascii=False, indent=2
-                    ).encode("utf-8")
-                    csv_bytes = edited_data.to_csv(index=False).encode("utf-8-sig")
-                    download_json, download_csv = st.columns(2)
-                    with download_json:
-                        st.download_button(
-                            "Guardar JSON",
-                            json_bytes,
-                            file_name=f"{Path(document_name or 'documento').stem}.json",
-                            mime="application/json",
-                            width="stretch",
-                        )
-                    with download_csv:
-                        st.download_button(
-                            "Descargar tabla CSV",
-                            csv_bytes,
-                            file_name=f"{Path(document_name or 'documento').stem}.csv",
-                            mime="text/csv",
-                            width="stretch",
-                        )
+            if isinstance(current_result, dict):
+                _show_result(current_result)
             else:
-                st.info("La tabla de extracción se mostrará al procesar el documento.")
+                st.info("Los resultados se mostrarán al procesar el documento.")
 
         st.divider()
         process_column, status_column = st.columns([1, 3], vertical_alignment="center")
@@ -342,14 +299,13 @@ with document_tab:
                 "Procesar documento",
                 type="primary",
                 width="stretch",
+                disabled=client is None or not image_is_jpeg,
             )
         with status_column:
             if process_clicked:
                 try:
                     with st.spinner("Clasificando y extrayendo datos con Groq..."):
-                        processed_result = procesar_documento(image_bytes)
-                except IntegracionPendienteError as error:
-                    st.info(str(error))
+                        processed_result = procesar_documento(client, image_bytes)
                 except ErrorProcesamiento as error:
                     st.error(str(error))
                 else:
@@ -467,88 +423,46 @@ with report_tab:
         "esta sesión. Los documentos pendientes no se procesan automáticamente."
     )
 
-    dataset_records = []
-    for category, expected_type in (
-        ("Factura médica", "bill"),
-        ("Informe de alta", "discharge_summary"),
-    ):
-        for path in _document_files(category):
-            result = st.session_state.get("document_results", {}).get(
-                str(path.resolve())
-            )
-            prediction = (
-                result.get("document_type") if isinstance(result, dict) else None
-            )
-            is_processed = isinstance(result, dict)
-            dataset_records.append(
-                {
-                    "Documento": path.name,
-                    "Origen": category,
-                    "Tipo esperado": _format_document_type(expected_type),
-                    "Clasificación": _format_document_type(prediction),
-                    "Estado": "Procesado" if isinstance(result, dict) else "Pendiente",
-                    "Resultado": (
-                        "Correcta"
-                        if is_processed and prediction == expected_type
-                        else "Incorrecta"
-                        if is_processed
-                        else "Pendiente"
-                    ),
-                    "Confianza": (
-                        result.get("classification_confidence")
-                        if isinstance(result, dict)
-                        else None
-                    ),
-                    "Tiempo (s)": (
-                        result.get("processing_seconds")
-                        if isinstance(result, dict)
-                        else None
-                    ),
-                    "Resultado bruto": result,
-                }
-            )
-
-    uploaded_records = []
-    for result_key, result in st.session_state.get("document_results", {}).items():
-        if result_key.startswith("upload:") and isinstance(result, dict):
-            uploaded_records.append(
-                {
-                    "Documento": result_key.rsplit(":", maxsplit=1)[-1],
-                    "Origen": "Documento subido",
-                    "Tipo esperado": "No disponible",
-                    "Clasificación": _format_document_type(result.get("document_type")),
-                    "Estado": "Procesado",
-                    "Resultado": "Sin referencia",
-                    "Confianza": result.get("classification_confidence"),
-                    "Tiempo (s)": result.get("processing_seconds"),
-                    "Resultado bruto": result,
-                }
-            )
+    session_results = st.session_state.get("document_results", {})
+    dataset_records = [
+        _report_row(
+            Path(path).name,
+            _format_document_type(document_type),
+            document_type,
+            session_results.get(path),
+        )
+        for document_type, paths in dataset_documents.items()
+        for path in paths
+    ]
+    uploaded_records = [
+        _report_row(
+            result_key.rsplit(":", maxsplit=1)[-1], "Documento subido", None, result
+        )
+        for result_key, result in session_results.items()
+        if result_key.startswith("upload:")
+    ]
 
     records = dataset_records + uploaded_records
     report_data = pd.DataFrame(records)
-    processed_dataset = [row for row in dataset_records if row["Estado"] == "Procesado"]
-    classified_dataset = processed_dataset
+    # Un documento cuya clasificación falló no cuenta en el acierto.
+    classified_dataset = [
+        row for row in dataset_records if row["Estado"] == "Procesado"
+    ]
+    pending_dataset = [row for row in dataset_records if row["Estado"] == "Pendiente"]
     correct_classifications = sum(
         row["Resultado"] == "Correcta" for row in classified_dataset
     )
-    average_confidence_values = [
-        row["Confianza"]
-        for row in records
-        if isinstance(row["Confianza"], (int, float))
-    ]
     processing_times = [
         row["Tiempo (s)"]
         for row in records
         if isinstance(row["Tiempo (s)"], (int, float))
     ]
     total_dataset = len(dataset_records)
-    processed_uploads = len(uploaded_records)
 
     metric_columns = st.columns(5)
     metric_columns[0].metric("Documentos del dataset", total_dataset)
-    metric_columns[1].metric("Procesados", len(processed_dataset))
-    metric_columns[2].metric("Pendientes", total_dataset - len(processed_dataset))
+    metric_columns[1].metric("Procesados", total_dataset - len(pending_dataset))
+    metric_columns[2].metric("Pendientes", len(pending_dataset))
     metric_columns[3].metric(
         "Acierto de clasificación",
         (
@@ -556,7 +470,7 @@ with report_tab:
             if classified_dataset
             else "—"
         ),
-        help="Comparación con el tipo documental indicado por la carpeta del dataset.",
+        help="Comparación con el tipo documental del dataset.",
     )
     metric_columns[4].metric(
         "Tiempo medio",
@@ -565,29 +479,20 @@ with report_tab:
         else "—",
     )
 
-    st.caption(
-        f"Confianza media: "
-        f"{sum(average_confidence_values) / len(average_confidence_values):.1%}"
-        if average_confidence_values
-        else "Confianza media: —"
-    )
-    if processed_uploads:
+    if uploaded_records:
         st.caption(
-            f"Documentos subidos y procesados en esta sesión: {processed_uploads}."
+            f"Documentos subidos y procesados en esta sesión: {len(uploaded_records)}."
         )
 
     summary_rows = []
-    for category, _expected_type in (
-        ("Factura médica", "bill"),
-        ("Informe de alta", "discharge_summary"),
-    ):
-        category_records = [
-            row for row in dataset_records if row["Tipo esperado"] == category
-        ]
-        category_processed = [
+    for category in DOCUMENT_TYPE_LABELS.values():
+        category_records = [row for row in dataset_records if row["Origen"] == category]
+        category_classified = [
             row for row in category_records if row["Estado"] == "Procesado"
         ]
-        category_classified = category_processed
+        category_pending = [
+            row for row in category_records if row["Estado"] == "Pendiente"
+        ]
         category_correct = sum(
             row["Resultado"] == "Correcta" for row in category_classified
         )
@@ -595,10 +500,13 @@ with report_tab:
             {
                 "Categoría": category,
                 "Total": len(category_records),
-                "Procesados": len(category_processed),
-                "Pendientes": len(category_records) - len(category_processed),
+                "Procesados": len(category_records) - len(category_pending),
+                "Pendientes": len(category_pending),
                 "Aciertos": category_correct,
-                "Errores": len(category_classified) - category_correct,
+                "Fallos": len(category_classified) - category_correct,
+                "Sin clasificar": sum(
+                    row["Estado"] == "Error" for row in category_records
+                ),
                 "Acierto (%)": (
                     category_correct / len(category_classified) * 100
                     if category_classified
@@ -612,93 +520,14 @@ with report_tab:
     st.dataframe(summary_data, hide_index=True, width="stretch")
     st.bar_chart(summary_data.set_index("Categoría")[["Procesados", "Pendientes"]])
 
-    reference_data = None
-    try:
-        reference_data = _ground_truth()
-    except (
-        FileNotFoundError,
-        json.JSONDecodeError,
-        KeyError,
-        pd.errors.ParserError,
-    ) as error:
-        st.error(f"No se pudieron cargar los datos de referencia: {error}")
-
-    if reference_data is not None:
-        field_totals: dict[str, list[int]] = {}
-        for row in processed_dataset:
-            result = row["Resultado bruto"]
-            entities = result.get("entities")
-            reference = reference_data.get(row["Documento"])
-            if reference is None:
-                continue
-            if not isinstance(entities, dict):
-                entities = {}
-            expected_fields = _flatten_metric_fields(reference["entities"])
-            actual_fields = _flatten_metric_fields(entities)
-            for field, expected in expected_fields.items():
-                if expected is None:
-                    continue
-                counts = field_totals.setdefault(field, [0, 0])
-                counts[0] += 1
-                if field in actual_fields and (
-                    _normalize_metric_value(actual_fields[field])
-                    == _normalize_metric_value(expected)
-                ):
-                    counts[1] += 1
-
-        total_field_values = sum(counts[0] for counts in field_totals.values())
-        matched_field_values = sum(counts[1] for counts in field_totals.values())
-        if total_field_values:
-            st.markdown("#### Coincidencia de campos extraídos")
-            st.metric(
-                "Coincidencia exacta normalizada",
-                f"{matched_field_values / total_field_values:.1%}",
-                help=(
-                    "Compara los campos no nulos con la referencia del dataset; "
-                    "ignora diferencias de mayúsculas y espacios."
-                ),
-            )
-            field_rows = [
-                {
-                    "Campo": field,
-                    "Valores comparados": counts[0],
-                    "Coincidencias": counts[1],
-                    "Coincidencia (%)": counts[1] / counts[0] * 100,
-                }
-                for field, counts in sorted(field_totals.items())
-            ]
-            st.dataframe(
-                pd.DataFrame(field_rows),
-                hide_index=True,
-                width="stretch",
-            )
-        else:
-            st.info(
-                "La métrica de extracción estará disponible cuando haya resultados "
-                "procesados con entidades y referencia."
-            )
-
     st.markdown("#### Detalle por documento")
     if report_data.empty:
         st.info("No hay documentos disponibles para mostrar.")
     else:
-        display_columns = [
-            "Documento",
-            "Origen",
-            "Estado",
-            "Clasificación",
-            "Resultado",
-            "Confianza",
-            "Tiempo (s)",
-        ]
-        st.dataframe(
-            report_data[display_columns],
-            hide_index=True,
-            width="stretch",
-        )
+        st.dataframe(report_data, hide_index=True, width="stretch")
         st.download_button(
             "Descargar detalle CSV",
-            report_data[display_columns].to_csv(index=False).encode("utf-8-sig"),
+            report_data.to_csv(index=False).encode("utf-8-sig"),
             file_name="reporte_metricas_documentos.csv",
             mime="text/csv",
         )

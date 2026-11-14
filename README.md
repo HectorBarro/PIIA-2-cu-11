@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app ya llama a Groq. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Los esquemas ya están revisados: falta repetir la prueba con ellos antes de confirmar o descartar el modelo.
+> **Estado (11-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas, y la app muestra el tipo, la validación y las entidades en tablas y responde preguntas sobre el documento. La primera prueba del modelo ([`specs/prueba-modelo-groq.md`](specs/prueba-modelo-groq.md)) no alcanza el umbral de JSON válidos, pero se hizo con los esquemas anteriores a su revisión y quedó incompleta. Los esquemas ya están revisados: falta repetir la prueba con ellos antes de confirmar o descartar el modelo.
 
 ## Qué es
 
@@ -123,10 +123,15 @@ En orden de ejecución; cada una depende de las anteriores.
 |---|---|---|---|
 | [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
 | [`prueba-modelo-groq.md`](specs/prueba-modelo-groq.md) | Medir el modelo con 40 imágenes y confirmarlo o descartarlo | 2 → 3 | Pendiente: falta repetir la prueba con los esquemas revisados |
-| [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente |
+| [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente: falta la prueba manual con la API real |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente |
+| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Reducir la evaluación de la precisión a 24 documentos por la cuota y mostrar el último reporte en la app | 5 | Pendiente |
 
+<<<<<<< HEAD
 Por escribir: evaluación de la precisión (semana 5), que comparará con la verdad de referencia limpia de `data/processed/`.
+=======
+Sin spec: la consulta al documento (semana 4).
+>>>>>>> d06cca564e17d3a71e978283e030c7d1a14f12b4
 
 ## Instalación y uso
 
@@ -160,12 +165,14 @@ Las dos llamadas piden salida estructurada con `response_format` de tipo `json_s
 
 | Módulo | Qué hace |
 |---|---|
-| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia limpia de `data/processed/` y enlaza cada fila con su imagen de `data/raw/`; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica imágenes JPEG o PNG para enviarlas a Groq. |
+| `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia limpia de `data/processed/` y enlaza cada fila con su imagen de `data/raw/`; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica imágenes JPEG o PNG para enviarlas a Groq, e `is_jpeg()` comprueba por el contenido que un fichero es un JPEG. |
 | `prompts.py` | Prompts, tipos documentales y esquema de clasificación. Construye los mensajes multimodales y el `response_format` de cada llamada. |
 | `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`, que guarda el texto rechazado si Groq lo envía (`failed_generation`). |
 | `validacion.py` | `validate_extraction()` comprueba el JSON de extracción contra el esquema de su tipo, formatos incluidos, y lista las rutas de los campos ausentes (`null` o lista vacía). Solo informa: no corrige el JSON, y una respuesta mala del modelo no lanza excepciones. |
 | `pipeline.py` | `process_document()` encadena la clasificación, la extracción y la validación de una imagen y devuelve un `DocumentResult`. Ningún fallo del modelo sale como excepción: queda anotado con su etapa (`classification` o `extraction`). |
-| `integraciones.py` | `procesar_documento()` conecta la app con el cliente de Groq: clasifica la imagen y convierte la extracción JSON en los campos que muestra la interfaz. |
+| `metricas.py` | `compare_extraction()` compara una extracción con su verdad de referencia y cuenta los campos evaluables, los correctos y los ausentes. |
+| `tablas.py` | `entities_to_tables()` reparte el JSON de extracción en las tablas del tipo de documento: `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. |
+| `integraciones.py` | Las funciones que usa la app: `procesar_documento()` traduce el resultado de la tubería, `responder_pregunta()` responde sobre el JSON procesado y `extraer_campo_adicional()` busca en la imagen un campo pedido bajo demanda. |
 
 ### Pruebas
 
@@ -191,49 +198,57 @@ python script/prueba_modelo.py --precio-entrada <USD/M> --precio-salida <USD/M>
 
 Gasta cuota de Groq: son 80 llamadas. En el nivel `on_demand` el límite es de 200 000 tokens al día; si se agota a mitad de la prueba, las imágenes restantes quedan como errores con un 429 en la columna `error`, y hay que descontarlas al leer el resumen.
 
+### Evaluación de métricas
+
+```bash
+python script/evaluar_metricas.py
+```
+
+Procesa la misma muestra de 20 imágenes por tipo (semilla 42) y guarda en `output/metricas_<fecha>.csv` una fila por documento con la clasificación, la validez del JSON, los conteos de campos, los errores y el tiempo total. No guarda los valores de referencia ni los extraídos. Consume cuota y envía imágenes a Groq.
+
+La comparación es `compare_extraction()` de `metricas.py`: compara los campos no nulos de la verdad de referencia limpia, ignorando mayúsculas y espacios. Las listas se comparan completas y en orden, como un solo campo. Un documento es correcto si coinciden todos sus campos evaluables. Una extracción sin objeto JSON queda fuera del acierto de extracción, y un fallo sin clasificación, fuera del acierto de clasificación. El tiempo incluye los reintentos y las esperas.
+
 ### Interfaz Streamlit
 
-La interfaz permite elegir primero la categoría (`bills` o
-`discharge_summaries`) y después una imagen de esa carpeta, o subir documentos
-propios. También permite inspeccionar la imagen, editar la tabla de entidades y
-descargar los resultados en JSON o CSV. La clasificación y los campos extraídos
-se procesan con Groq y aparecen en la interfaz. La pestaña «Consulta al
-documento» permite conversar sobre el JSON procesado y solicitar campos
-adicionales visibles en la imagen. Las bounding boxes siguen pendientes; la
-interfaz no genera resultados de ejemplo.
+`src/app.py` solo contiene presentación: la conversión a tablas, la validación y las llamadas a Groq viven en `procesamiento_documental`.
 
-La pestaña **Reporte de métricas** resume los 1000 documentos del dataset, indica
-cuántos se han procesado en la sesión y muestra clasificación, confianza y
-tiempos por documento. Cuando haya resultados, compara la clasificación con la
-categoría de la carpeta y los campos extraídos con los CSV de referencia
-(coincidencia exacta, ignorando mayúsculas y diferencias de espacios). Los
-resultados se mantienen en la sesión actual de Streamlit y no se procesan
-documentos en lote automáticamente.
+- **Documentos:** se elige una imagen del dataset local, por tipo, o se suben ficheros JPEG propios, que no se guardan en disco. Si el contenido de un fichero no es un JPEG, la app lo dice y no deja procesarlo.
+- **Pestaña «Documento»:** muestra la imagen y, tras pulsar «Procesar documento», el tipo predicho, si el JSON cumple el esquema (con los errores si no), los campos ausentes, las tablas de solo lectura del tipo de documento, la latencia y los tokens de cada llamada y el JSON en bruto. Las tablas son `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. Si el modelo falla, se muestra el error con su etapa (clasificación o extracción), sin trazas de Python.
+- **Pestaña «Consulta al documento»:** permite conversar sobre el JSON procesado y pedir campos adicionales visibles en la imagen.
+- **Pestaña «Reporte de métricas»:** resume los 1000 documentos del dataset, cuántos se han procesado en la sesión, el acierto de clasificación frente al tipo del dataset y los tiempos. Un documento cuya clasificación falló aparece como «Error» y no cuenta en el acierto.
+
+Si faltan `GROQ_API_KEY` o `GROQ_MODEL`, la app indica qué variable configurar y desactiva el procesamiento; se puede seguir navegando por los documentos. Los resultados y las conversaciones se conservan solo en la sesión activa de Streamlit: volver a un documento ya procesado muestra su resultado sin llamar a Groq.
+
+La edición de las entidades y la exportación no están todavía en la app: las añade [`specs/edicion-exportacion.md`](specs/edicion-exportacion.md). La comparación de los campos extraídos con la verdad de referencia no está en la app: la hace `script/evaluar_metricas.py`.
 
 #### Integración frontend-backend
 
-La interfaz contempla **3 funciones de integración**. Son funciones
-de Python en `src/procesamiento_documental/integraciones.py`; no hace falta crear
-tres servidores o APIs independientes. Las funciones usan el cliente existente
-de Groq:
+La interfaz usa tres funciones de `src/procesamiento_documental/integraciones.py`:
 
-| Punto de integración | Entrada del frontend | Respuesta que espera la interfaz | Uso |
+| Función | Entrada | Respuesta | Uso |
 |---|---|---|---|
+<<<<<<< HEAD
 | `procesar_documento(imagen)` | Bytes de una imagen | `ResultadoProcesamiento` | Clasificación, entidades extraídas, duración y campos adicionales vacíos. |
 | `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Traduce la pregunta a rutas JSON, las resuelve en Python y responde con los valores encontrados y sus evidencias. |
+=======
+| `procesar_documento(client, imagen)` | Cliente de Groq y bytes de la imagen | `ResultadoProcesamiento` | Clasifica, extrae y valida con `process_document()`. Un fallo del modelo no lanza excepción: queda en `error` y `error_stage`. |
+| `responder_pregunta(pregunta, resultado, historial)` | Pregunta, resultado procesado e historial de la conversación | `ResultadoPregunta` | Responde solo con datos del resultado y devuelve evidencias de entidades, campos adicionales o metadatos. |
+>>>>>>> d06cca564e17d3a71e978283e030c7d1a14f12b4
 | `extraer_campo_adicional(imagen, nombre_campo, resultado)` | Bytes de la imagen, nombre del campo y resultado procesado | Objeto con el campo y su valor | Busca un dato visible en la imagen y lo conserva separado del esquema original. |
 
-El contrato de `ResultadoProcesamiento` incluye `document_type` (`bill` o
-`discharge_summary`), `classification_confidence` (0–1 o `None`),
-`processing_seconds` (o `None`), `entities` (objeto con el esquema documental
-correspondiente), `additional_fields` (objeto independiente con campos
-solicitados bajo demanda) y `annotated_image` (bytes de imagen anotada o
-`None`). Los campos adicionales no modifican ni invalidan `entities`.
+`ResultadoProcesamiento` tiene estos campos:
 
-La descarga JSON incluye `document_type`, `entities` y `additional_fields` por
-separado, para preservar la estructura del esquema inicial y no perder los
-valores extraídos bajo demanda.
+| Campo | Contenido |
+|---|---|
+| `document_type` | El tipo predicho; `None` si falló la clasificación |
+| `processing_seconds` | Suma de las latencias de las dos llamadas; `None` si alguna falló |
+| `entities` | El JSON de la extracción, aunque no cumpla el esquema; `None` si no hubo validación |
+| `validation` | El `ValidationResult` de `validate_extraction()`, o `None` |
+| `classification`, `extraction` | Las dos `ModelResponse`, con su latencia, sus tokens y sus intentos, o `None` |
+| `error`, `error_stage` | El error y su etapa (`classification` o `extraction`), o `None` |
+| `additional_fields` | Campos pedidos bajo demanda en la consulta, separados de `entities` |
 
+<<<<<<< HEAD
 Las métricas agregadas del reporte **no requieren un servicio independiente**: la app
 las calcula con los resultados de procesamiento de la sesión y compara contra
 las etiquetas de las carpetas y los CSV locales de referencia. La navegación
@@ -259,6 +274,9 @@ recupera valores explícitos del JSON: no calcula ni deduce datos.
 
 `extraer_campo_adicional()` sí envía la imagen para localizar el campo
 solicitado; si no está visible, muestra un error.
+=======
+La app crea el cliente una sola vez con `ModelClient.from_env()` y se lo pasa a `procesar_documento()`. `responder_pregunta()` envía al modelo el resultado JSON (no la imagen), valida que las referencias citadas existan en sus entidades, campos adicionales o metadatos, y rechaza preguntas ajenas al documento. `extraer_campo_adicional()` sí envía la imagen para localizar el campo solicitado; si no está visible, muestra un error. Estas dos funciones crean su propio cliente desde el entorno.
+>>>>>>> d06cca564e17d3a71e978283e030c7d1a14f12b4
 
 Lanza la aplicación desde la raíz del repositorio:
 

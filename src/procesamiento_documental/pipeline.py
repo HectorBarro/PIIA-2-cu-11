@@ -29,6 +29,7 @@ class DocumentResult:
     error_stage: str | None
     failed_generation: str | None
     attempts: int
+    error_kind: str | None = None
 
 
 def process_document(client: ModelClient, image_data_url: str) -> DocumentResult:
@@ -49,6 +50,7 @@ def process_document(client: ModelClient, image_data_url: str) -> DocumentResult
             error_stage=STAGE_CLASSIFICATION,
             failed_generation=error.failed_generation,
             attempts=error.attempts,
+            error_kind=error.kind,
         )
 
     try:
@@ -63,6 +65,7 @@ def process_document(client: ModelClient, image_data_url: str) -> DocumentResult
             error_stage=STAGE_EXTRACTION,
             failed_generation=error.failed_generation,
             attempts=classification.attempts + error.attempts,
+            error_kind=error.kind,
         )
 
     return DocumentResult(

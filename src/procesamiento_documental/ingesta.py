@@ -107,6 +107,11 @@ def sample_documents(
     return sample
 
 
+def is_jpeg(image: bytes) -> bool:
+    """Dice si el contenido es un JPEG, por su firma y no por la extensión."""
+    return image.startswith(JPEG_SIGNATURE)
+
+
 def image_to_data_url(image: bytes) -> str:
     """Codifica una imagen JPEG o PNG como data URL para enviarla a Groq."""
     if image.startswith(JPEG_SIGNATURE):

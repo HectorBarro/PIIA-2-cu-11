@@ -9,6 +9,7 @@ import pytest
 from procesamiento_documental.ingesta import (
     DATASET_LAYOUT,
     image_to_data_url,
+    is_jpeg,
     load_dataset,
     sample_documents,
 )
@@ -64,6 +65,24 @@ def test_load_dataset_rejects_missing_image(tmp_path):
         load_dataset(tmp_path, tmp_path)
 
 
+def test_load_dataset_reads_images_and_references_from_their_own_dirs(tmp_path):
+    images = tmp_path / "raw"
+    cleaned = tmp_path / "processed"
+    cleaned.mkdir()
+    _write_dataset(images, per_type=1)
+    for _, csv_name in DATASET_LAYOUT.values():
+        rows = (images / csv_name).read_text(encoding="utf-8")
+        (images / csv_name).unlink()
+        (cleaned / csv_name).write_text(
+            rows.replace('"{""id"": 0}"', '"{""cleaned"": true}"'), encoding="utf-8"
+        )
+
+    documents = load_dataset(images, cleaned)
+
+    assert len(documents) == 2
+    assert all(document.ground_truth == {"cleaned": True} for document in documents)
+
+
 @pytest.mark.parametrize(
     "row",
     [
@@ -116,3 +135,9 @@ def test_image_to_data_url_encodes_png():
 def test_image_to_data_url_rejects_unsupported_format():
     with pytest.raises(ValueError, match="JPEG o PNG"):
         image_to_data_url(b"not an image")
+
+
+def test_is_jpeg_checks_the_content():
+    assert is_jpeg(JPEG_BYTES)
+    assert not is_jpeg(PNG_BYTES)
+    assert not is_jpeg(b"")

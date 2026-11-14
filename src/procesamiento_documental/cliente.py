@@ -55,10 +55,12 @@ class ModelError(RuntimeError):
         *,
         failed_generation: str | None = None,
         attempts: int = 1,
+        kind: str = "respuesta",
     ) -> None:
         super().__init__(message)
         self.failed_generation = failed_generation
         self.attempts = attempts
+        self.kind = kind
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,13 @@ class ModelClient:
                     raise ModelError(
                         f"Groq falló tras {attempt} intento(s): {error}",
                         attempts=attempt,
+                        kind=(
+                            "cuota"
+                            if isinstance(error, groq.RateLimitError)
+                            else "conexion"
+                            if isinstance(error, groq.APIConnectionError)
+                            else "api"
+                        ),
                     ) from error
                 time.sleep(wait_s)
                 continue
@@ -132,6 +141,7 @@ class ModelClient:
                     f"Error de la API de Groq: {error}",
                     failed_generation=_failed_generation(error),
                     attempts=attempt,
+                    kind="api",
                 ) from error
             latency_s = time.perf_counter() - start
 

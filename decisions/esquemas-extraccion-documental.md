@@ -42,6 +42,11 @@ modifican, y se guarda en `data/processed/`. La ingesta y la evaluación usan
 esa verdad limpia, no la original. Cada esquema debe tener los mismos campos y
 tipos que la verdad limpia de su tipo.
 
+La evaluación compara todos los valores no nulos de la verdad limpia. Un valor
+de referencia que falta en la extracción cuenta como error, aunque su
+visibilidad en esa imagen concreta no se haya verificado. Las referencias nulas
+no se puntúan.
+
 ## Motivación
 
 Las facturas médicas y los informes de alta son clases documentales
@@ -65,6 +70,10 @@ observable en la imagen.
 Esta decisión sustituye a la anterior, que conservaba esos campos en el esquema
 y dejaba para la evaluación distinguir los no observables.
 
+La limpieza quita campos enteros por tipo documental, no valores imagen a
+imagen. Si hay dudas sobre si un valor concreto se ve en su imagen, debe
+comprobarse con revisión humana.
+
 ## Consecuencias
 
 - El cliente de Groq deberá seleccionar el esquema según la clase documental.
@@ -75,8 +84,8 @@ y dejaba para la evaluación distinguir los no observables.
   campo definidos en los esquemas.
 - Una respuesta con propiedades no definidas será inválida.
 - La evaluación compara con la verdad de referencia limpia de
-  `data/processed/`. Un `null` en un campo que esa verdad sí tiene cuenta como
-  fallo, porque el campo es visible en la imagen.
+  `data/processed/`. Un `null` en la extracción cuenta como campo ausente si
+  esa verdad tiene un valor. Las referencias nulas no se puntúan.
 - Si cambia un esquema, hay que regenerar la verdad limpia con el notebook para
   que sigan teniendo los mismos campos.
 - Las tablas, la edición y la exportación de la aplicación dependen del tipo
