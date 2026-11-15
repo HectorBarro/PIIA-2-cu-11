@@ -59,8 +59,6 @@ def test_extract_sends_schema_of_document_type(document_type):
     assert sent_format["schema"] == load_extraction_schema(document_type)
 
 
-<<<<<<< HEAD
-=======
 def test_answer_question_sends_only_json_context():
     requests = []
     client = _client(
@@ -84,7 +82,6 @@ def test_answer_question_sends_only_json_context():
     assert request["response_format"]["json_schema"]["name"] == "document_question"
 
 
->>>>>>> d06cca564e17d3a71e978283e030c7d1a14f12b4
 def test_extract_additional_field_sends_image_and_field_name():
     requests = []
     client = _client([_completion('{"found":true,"value":"Room 10"}')], requests)

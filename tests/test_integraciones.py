@@ -32,21 +32,13 @@ BILL = {
 
 
 class FakeModelClient:
-<<<<<<< HEAD
     def __init__(
         self,
         *,
-        classification_error=None,
-        extraction_content=None,
         question_content=None,
         batch_question_content=None,
         additional_field_content=None,
     ):
-        self.classification_error = classification_error
-        self.extraction_content = extraction_content or '{"patient": {"name": "Ana"}}'
-=======
-    def __init__(self, *, question_content=None, additional_field_content=None):
->>>>>>> d06cca564e17d3a71e978283e030c7d1a14f12b4
         self.question_content = question_content or (
             '{"status":"answered","answer":"Hospital Central",'
             '"evidence":[{"source":"entities","field":"hospital"}]}'
@@ -396,3 +388,169 @@ def test_extraer_campo_adicional_informa_si_no_se_encuentra(monkeypatch):
 
     with pytest.raises(ErrorProcesamiento, match="No se encontró el campo"):
         integraciones.extraer_campo_adicional(JPEG_BYTES, "room number", result)
+
+
+def _question_client(monkeypatch, fields):
+    """Cliente simulado cuyo plan de consulta elige los campos de `fields`."""
+    client = FakeModelClient(
+        question_content=json.dumps({"action": "lookup", "fields": fields})
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    return client
+
+
+def _validated_bill():
+    """La factura con el MRN y los procedimientos corregidos por una persona."""
+    return {
+        **BILL,
+        "patient": {**BILL["patient"], "mrn": "MRN-1039485"},
+        "procedures": [{"desc": "Venipuncture", "cpt": "36415", "price": 15}],
+    }
+
+
+def _bill_result():
+    return {
+        "document_type": "bill",
+        "entities": {**BILL, "patient": {**BILL["patient"], "mrn": "1039485"}},
+        "additional_fields": {},
+    }
+
+
+MRN_CHANGE = {
+    "field": "patient.mrn",
+    "original": "1039485",
+    "validated": "MRN-1039485",
+}
+
+
+def test_responder_pregunta_sin_json_validado_responde_con_el_del_modelo(monkeypatch):
+    client = _question_client(
+        monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
+    )
+    result = _bill_result()
+
+    answer = integraciones.responder_pregunta("¿Cuál es el MRN?", result)
+
+    context = client.calls[0][1]
+    assert set(context) == {"document_type", "entities", "additional_fields"}
+    assert context["entities"] == result["entities"]
+    assert answer["answer"] == "El valor de `patient.mrn` es 1039485."
+    assert answer["evidence"] == [
+        {"source": "entities", "field": "patient.mrn", "value": "1039485"}
+    ]
+
+
+def test_responder_pregunta_envia_solo_el_json_validado(monkeypatch):
+    client = _question_client(
+        monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
+    )
+    result = _bill_result()
+    validated = _validated_bill()
+
+    integraciones.responder_pregunta("¿Cuál es el MRN?", result, None, validated)
+
+    context = client.calls[0][1]
+    assert set(context) == {"document_type", "entities", "additional_fields"}
+    assert context["entities"] == validated
+    # Ni el JSON del modelo ni sus cambios viajan a Groq, que solo elige rutas.
+    assert '"1039485"' not in json.dumps(context)
+    assert result["entities"]["patient"]["mrn"] == "1039485"
+
+
+def test_responder_pregunta_avisa_del_dato_corregido_por_una_persona(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", _bill_result(), None, _validated_bill()
+    )
+
+    assert answer["status"] == "answered"
+    assert answer["answer"] == (
+        "El valor de `patient.mrn` es MRN-1039485. Una persona corrigió "
+        "`patient.mrn`; el modelo había extraído 1039485."
+    )
+    assert answer["evidence"] == [
+        {
+            "source": "entities",
+            "field": "patient.mrn",
+            "value": "MRN-1039485",
+            "changes": [MRN_CHANGE],
+        }
+    ]
+
+
+def test_responder_pregunta_sin_cambios_no_avisa(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
+    result = _bill_result()
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", result, None, result["entities"]
+    )
+
+    assert answer["answer"] == "El valor de `patient.mrn` es 1039485."
+    assert "changes" not in answer["evidence"][0]
+
+
+def test_responder_pregunta_marca_las_evidencias_de_campos_cambiados(monkeypatch):
+    _question_client(
+        monkeypatch,
+        [
+            {"source": "entities", "field": "patient.mrn"},
+            {"source": "entities", "field": "procedures.0.desc"},
+            {"source": "entities", "field": "patient"},
+            {"source": "entities", "field": "hospital.name"},
+            {"source": "metadata", "field": "document_type"},
+        ],
+    )
+    validated = _validated_bill()
+
+    answer = integraciones.responder_pregunta(
+        "¿Qué se ha corregido?", _bill_result(), None, validated
+    )
+
+    procedures_change = {
+        "field": "procedures",
+        "original": BILL["procedures"],
+        "validated": validated["procedures"],
+    }
+    mrn, procedure, patient, hospital, metadata = answer["evidence"]
+    assert mrn["value"] == "MRN-1039485"
+    assert mrn["changes"] == [MRN_CHANGE]
+    assert procedure["value"] == "Venipuncture"
+    assert procedure["changes"] == [procedures_change]
+    assert patient["changes"] == [MRN_CHANGE]
+    assert "changes" not in hospital
+    assert "changes" not in metadata
+    # Cada cambio se menciona una vez, aunque lo compartan dos evidencias.
+    assert answer["answer"].count("Una persona corrigió `patient.mrn`") == 1
+    assert answer["answer"].count("Una persona corrigió `procedures`") == 1
+
+
+def test_responder_pregunta_avisa_si_el_modelo_no_habia_extraido_el_dato(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
+    result = _bill_result()
+    result["entities"]["patient"]["mrn"] = None
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", result, None, _validated_bill()
+    )
+
+    assert answer["answer"].endswith(
+        "Una persona corrigió `patient.mrn`; el modelo no había extraído ningún valor."
+    )
+
+
+def test_responder_pregunta_avisa_si_una_persona_vacio_el_dato(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
+    result = _bill_result()
+    validated = {**BILL, "patient": {**BILL["patient"], "mrn": None}}
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", result, None, validated
+    )
+
+    assert answer["status"] == "missing"
+    assert answer["evidence"] == []
+    assert answer["answer"].endswith(
+        "Una persona corrigió `patient.mrn`; el modelo había extraído 1039485."
+    )

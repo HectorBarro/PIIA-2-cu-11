@@ -1,10 +1,19 @@
-"""Pruebas de la conversión del JSON de extracción a tablas, sin red."""
+"""Pruebas de la conversión entre el JSON de extracción y sus tablas, sin red."""
+
+import json
+
+import pandas as pd
 
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
     DOCUMENT_TYPE_DISCHARGE_SUMMARY,
 )
-from procesamiento_documental.tablas import entities_to_tables
+from procesamiento_documental.tablas import (
+    entities_to_tables,
+    tables_to_entities,
+    validate_tables,
+)
+from procesamiento_documental.validacion import validate_extraction
 
 
 def _bill():
@@ -106,3 +115,156 @@ def test_data_that_breaks_the_schema_does_not_raise():
     assert tables["procedimientos"].empty
     assert list(tables["campos"]["campo"]) == ["hospital", "notes"]
     assert list(tables["campos"]["valor"]) == ["General Hospital", '["a"]']
+
+
+def _set_field(tables, field, value):
+    """Escribe `value` en la fila `field` de la tabla de campos, como el editor."""
+    fields = tables["campos"]
+    fields.loc[fields["campo"] == field, "valor"] = value
+
+
+def test_tables_give_back_the_same_bill():
+    bill = _bill()
+
+    tables = entities_to_tables(DOCUMENT_TYPE_BILL, bill)
+
+    assert tables_to_entities(DOCUMENT_TYPE_BILL, tables) == bill
+
+
+def test_tables_give_back_the_same_discharge_summary():
+    summary = _discharge_summary()
+
+    tables = entities_to_tables(DOCUMENT_TYPE_DISCHARGE_SUMMARY, summary)
+
+    assert tables_to_entities(DOCUMENT_TYPE_DISCHARGE_SUMMARY, tables) == summary
+
+
+def test_tables_give_back_null_lists_as_null():
+    bill = {**_bill(), "procedures": None}
+    summary = {**_discharge_summary(), "procedures": None, "medications": None}
+
+    bill_tables = entities_to_tables(DOCUMENT_TYPE_BILL, bill)
+    summary_tables = entities_to_tables(DOCUMENT_TYPE_DISCHARGE_SUMMARY, summary)
+
+    assert tables_to_entities(DOCUMENT_TYPE_BILL, bill_tables) == bill
+    assert (
+        tables_to_entities(DOCUMENT_TYPE_DISCHARGE_SUMMARY, summary_tables) == summary
+    )
+
+
+def test_rebuilt_entities_are_valid_and_keep_the_schema_key_order():
+    for document_type, example in (
+        (DOCUMENT_TYPE_BILL, _bill()),
+        (DOCUMENT_TYPE_DISCHARGE_SUMMARY, _discharge_summary()),
+    ):
+        tables = entities_to_tables(document_type, example)
+
+        entities = tables_to_entities(document_type, tables)
+
+        assert list(entities) == list(example)
+        assert validate_extraction(document_type, json.dumps(entities)).is_valid
+
+
+def test_table_without_rows_gives_null_not_an_empty_list():
+    tables = entities_to_tables(DOCUMENT_TYPE_DISCHARGE_SUMMARY, _discharge_summary())
+    tables["medicamentos"] = tables["medicamentos"].iloc[0:0]
+    tables["procedimientos"] = tables["procedimientos"].iloc[0:0]
+
+    entities = tables_to_entities(DOCUMENT_TYPE_DISCHARGE_SUMMARY, tables)
+
+    assert entities["medications"] is None
+    assert entities["procedures"] is None
+
+
+def test_empty_cell_gives_null():
+    tables = entities_to_tables(DOCUMENT_TYPE_BILL, _bill())
+    _set_field(tables, "patient.name", "")
+    _set_field(tables, "insurance", "   ")
+    _set_field(tables, "financials.total_charges", None)
+    tables["procedimientos"].loc[0, "cpt"] = None
+    tables["procedimientos"].loc[1, "desc"] = ""
+    tables["procedimientos"].loc[1, "price"] = None
+
+    entities = tables_to_entities(DOCUMENT_TYPE_BILL, tables)
+
+    assert entities["patient"]["name"] is None
+    assert entities["insurance"] is None
+    assert entities["financials"]["total_charges"] is None
+    assert entities["procedures"][0]["cpt"] is None
+    assert entities["procedures"][1]["desc"] is None
+    assert entities["procedures"][1]["price"] is None
+    assert validate_tables(DOCUMENT_TYPE_BILL, tables).is_valid
+
+
+def test_number_written_as_text_gives_a_number():
+    tables = entities_to_tables(DOCUMENT_TYPE_BILL, _bill())
+    _set_field(tables, "financials.total_charges", "1508")
+    _set_field(tables, "financials.insurance_adjustment", " 300.25 ")
+
+    financials = tables_to_entities(DOCUMENT_TYPE_BILL, tables)["financials"]
+
+    assert financials["total_charges"] == 1508
+    assert isinstance(financials["total_charges"], int)
+    assert financials["insurance_adjustment"] == 300.25
+
+
+def test_codes_keep_their_leading_zeros():
+    tables = entities_to_tables(DOCUMENT_TYPE_BILL, _bill())
+    _set_field(tables, "hospital.npi", "0012345678")
+    tables["procedimientos"].loc[1, "cpt"] = "00100"
+
+    entities = tables_to_entities(DOCUMENT_TYPE_BILL, tables)
+
+    assert entities["hospital"]["npi"] == "0012345678"
+    assert entities["procedures"][0]["cpt"] == "0260"
+    assert entities["procedures"][1]["cpt"] == "00100"
+
+
+def test_value_that_cannot_be_converted_fails_validation_naming_its_field():
+    tables = entities_to_tables(DOCUMENT_TYPE_BILL, _bill())
+    # El editor entrega texto en una columna numérica cuando esta no tiene datos.
+    tables["procedimientos"] = tables["procedimientos"].astype({"price": object})
+    tables["procedimientos"].loc[0, "price"] = "abc"
+    _set_field(tables, "financials.total_charges", "mil")
+    _set_field(tables, "patient.dob", "03/11/1978")
+
+    validation = validate_tables(DOCUMENT_TYPE_BILL, tables)
+
+    assert validation.data["procedures"][0]["price"] == "abc"
+    assert not validation.is_valid
+    for field in ("procedures[0].price", "financials.total_charges", "patient.dob"):
+        assert any(error.startswith(f"{field}:") for error in validation.errors)
+
+
+def test_rows_added_in_the_editor_become_list_items():
+    tables = entities_to_tables(
+        DOCUMENT_TYPE_DISCHARGE_SUMMARY,
+        {**_discharge_summary(), "procedures": None, "medications": None},
+    )
+    tables["procedimientos"] = pd.DataFrame({"desc": ["Appendectomy", None]})
+    tables["medicamentos"] = pd.DataFrame({"medicamento": ["Ibuprofen 400 mg"]})
+
+    validation = validate_tables(DOCUMENT_TYPE_DISCHARGE_SUMMARY, tables)
+
+    assert validation.is_valid
+    assert validation.data["procedures"] == [{"desc": "Appendectomy"}, {"desc": None}]
+    assert validation.data["medications"] == ["Ibuprofen 400 mg"]
+
+
+def test_empty_list_tables_keep_the_column_types_of_the_schema():
+    tables = entities_to_tables(DOCUMENT_TYPE_BILL, {**_bill(), "procedures": None})
+
+    procedures = tables["procedimientos"]
+
+    assert pd.api.types.is_string_dtype(procedures["cpt"])
+    assert pd.api.types.is_float_dtype(procedures["price"])
+
+
+def test_number_column_with_a_value_that_is_not_a_number_becomes_text():
+    bill = _bill()
+    bill["procedures"][0]["price"] = "abc"
+
+    tables = entities_to_tables(DOCUMENT_TYPE_BILL, bill)
+
+    assert list(tables["procedimientos"]["price"])[:2] == ["abc", "80"]
+    assert tables_to_entities(DOCUMENT_TYPE_BILL, tables) == bill

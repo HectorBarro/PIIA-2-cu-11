@@ -2,12 +2,13 @@
 
 import json
 from functools import lru_cache
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.ingesta import image_to_data_url
 from procesamiento_documental.pipeline import process_document
 from procesamiento_documental.prompts import DOCUMENT_TYPES
+from procesamiento_documental.revision import EntityChange, entity_changes
 from procesamiento_documental.validacion import ValidationResult
 
 
@@ -33,11 +34,16 @@ class ResultadoProcesamiento(TypedDict):
 
 
 class EvidenciaPregunta(TypedDict):
-    """Campo del JSON que respalda una respuesta."""
+    """Campo del JSON que respalda una respuesta.
+
+    `changes` solo está si una persona corrigió el campo, uno que lo contiene o
+    uno contenido en él: son esos cambios, con el valor que extrajo el modelo.
+    """
 
     source: Literal["entities", "additional_fields", "metadata"]
     field: str
     value: object
+    changes: NotRequired[list[EntityChange]]
 
 
 class ResultadoPregunta(TypedDict):
@@ -114,11 +120,21 @@ def responder_pregunta(
     pregunta: str,
     resultado: ResultadoProcesamiento | None,
     historial: list[dict[str, object]] | None = None,
+    entidades_validadas: dict[str, object] | None = None,
 ) -> ResultadoPregunta:
-    """Resuelve la pregunta contra el JSON y responde con sus valores."""
+    """Resuelve la pregunta contra el JSON y responde con sus valores.
+
+    Con `entidades_validadas`, el JSON que una persona ha dado por bueno,
+    responde con él en lugar del que extrajo el modelo. Cada evidencia lleva
+    los cambios entre los dos que la afectan, y la respuesta los menciona.
+    """
     if not isinstance(pregunta, str) or not pregunta.strip():
         raise ErrorProcesamiento("consulta", "Escribe una pregunta.")
     context = _question_context(resultado)
+    changes: list[EntityChange] = []
+    if entidades_validadas is not None:
+        changes = entity_changes(context["entities"], entidades_validadas)
+        context["entities"] = entidades_validadas
     client = _model_client()
     try:
         response = client.answer_question(context, pregunta, historial)
@@ -131,7 +147,7 @@ def responder_pregunta(
         raise ErrorProcesamiento(
             "consulta", "Groq no devolvió una respuesta JSON válida."
         ) from error
-    return _validate_question_response(response_data, context)
+    return _validate_question_response(response_data, context, changes)
 
 
 def responder_preguntas(
@@ -284,8 +300,16 @@ def _question_context(
 
 
 def _validate_question_response(
-    response_data: object, context: dict[str, object]
+    response_data: object,
+    context: dict[str, object],
+    changes: list[EntityChange] | None = None,
 ) -> ResultadoPregunta:
+    """Resuelve en `context` las rutas que eligió el modelo y redacta la respuesta.
+
+    `changes` son los cambios entre el JSON del modelo y el de `context`, si
+    este es el validado por una persona.
+    """
+    changes = changes or []
     if not isinstance(response_data, dict):
         raise ErrorProcesamiento(
             "consulta", "La respuesta de Groq no tiene el formato esperado."
@@ -358,16 +382,20 @@ def _validate_question_response(
             if matching_paths:
                 field = matching_paths[0]
                 value = _context_value(context, source, field)
-        if (
-            value is _MISSING
-            or value is None
-            or (isinstance(value, str) and not value.strip())
-            or value == []
-            or value == {}
-        ):
+        if value is _MISSING or _is_empty(value):
             unresolved_fields.append((source, field))
             continue
-        evidence.append({"source": source, "field": field, "value": value})
+        evidence_item: EvidenciaPregunta = {
+            "source": source,
+            "field": field,
+            "value": value,
+        }
+        related_changes = (
+            _related_changes(changes, field) if source == "entities" else []
+        )
+        if related_changes:
+            evidence_item["changes"] = related_changes
+        evidence.append(evidence_item)
 
     if action == "clarify":
         return {
@@ -380,7 +408,16 @@ def _validate_question_response(
     if unresolved_fields:
         return {
             "status": "missing",
-            "answer": _missing_field_answer(unresolved_fields),
+            # Una persona puede haber vaciado el dato que extrajo el modelo.
+            "answer": _missing_field_answer(unresolved_fields)
+            + _corrections_text(
+                [
+                    change
+                    for source, field in unresolved_fields
+                    if source == "entities"
+                    for change in _related_changes(changes, field)
+                ]
+            ),
             "evidence": [],
         }
     if not evidence:
@@ -427,19 +464,59 @@ def _field_path(source: str, field: str) -> str:
 
 
 def _format_answer(evidence: list[EvidenciaPregunta], *, conversational: bool) -> str:
+    corrections = _corrections_text(
+        [change for item in evidence for change in item.get("changes", [])]
+    )
     if len(evidence) == 1:
         item = evidence[0]
         value = _format_value(item["value"])
         if not conversational:
-            return value
+            return f"{value}.{corrections}" if corrections else value
         path = _field_path(item["source"], item["field"])
-        return f"El valor de `{path}` es {value}."
+        return f"El valor de `{path}` es {value}.{corrections}"
     values = "; ".join(
         f"`{_field_path(item['source'], item['field'])}`: "
         f"{_format_value(item['value'])}"
         for item in evidence
     )
-    return f"Los valores consultados son: {values}."
+    return f"Los valores consultados son: {values}.{corrections}"
+
+
+def _corrections_text(changes: list[EntityChange]) -> str:
+    """Frases que avisan de los campos corregidos por una persona, o nada."""
+    # Varias evidencias pueden compartir un cambio: se menciona una vez.
+    unique_changes = {change["field"]: change for change in changes}.values()
+    return "".join(
+        f" Una persona corrigió `{change['field']}`; "
+        + (
+            "el modelo no había extraído ningún valor."
+            if _is_empty(change["original"])
+            else f"el modelo había extraído {_format_value(change['original'])}."
+        )
+        for change in unique_changes
+    )
+
+
+def _related_changes(changes: list[EntityChange], field: str) -> list[EntityChange]:
+    """Cambios en el campo citado, en uno que lo contiene o en uno contenido en él."""
+    return [
+        change
+        for change in changes
+        if _is_inside(field, change["field"]) or _is_inside(change["field"], field)
+    ]
+
+
+def _is_inside(field: str, parent: str) -> bool:
+    return field == parent or field.startswith(f"{parent}.")
+
+
+def _is_empty(value: object) -> bool:
+    return (
+        value is None
+        or (isinstance(value, str) and not value.strip())
+        or value == []
+        or value == {}
+    )
 
 
 def _format_value(value: object) -> str:

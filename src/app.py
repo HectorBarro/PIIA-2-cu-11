@@ -23,7 +23,13 @@ from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
     DOCUMENT_TYPE_DISCHARGE_SUMMARY,
 )
-from procesamiento_documental.tablas import entities_to_tables
+from procesamiento_documental.tablas import (
+    TABLE_FIELDS,
+    TABLE_MEDICATIONS,
+    TABLE_PROCEDURES,
+    entities_to_tables,
+    validate_tables,
+)
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -36,9 +42,9 @@ STAGE_LABELS = {
     STAGE_EXTRACTION: "extracción",
 }
 TABLE_TITLES = {
-    "campos": "Campos",
-    "procedimientos": "Procedimientos",
-    "medicamentos": "Medicamentos",
+    TABLE_FIELDS: "Campos",
+    TABLE_PROCEDURES: "Procedimientos",
+    TABLE_MEDICATIONS: "Medicamentos",
 }
 
 st.set_page_config(
@@ -85,8 +91,95 @@ def _format_document_type(document_type: object) -> str:
     return DOCUMENT_TYPE_LABELS.get(document_type, "Sin clasificar")
 
 
-def _show_result(result: dict) -> None:
-    """Muestra el resultado de un documento: tipo, validación, tablas y llamadas."""
+def _review(document_key: str, result: dict) -> dict:
+    """Estado de la revisión humana de un documento, guardado en la sesión.
+
+    `entities` es el JSON con las correcciones hechas hasta ahora, `tables` son
+    las tablas de las que parten los editores y `validated` dice si una persona
+    ha marcado el resultado como revisado.
+    """
+    reviews = st.session_state.setdefault("document_reviews", {})
+    review = reviews.get(document_key)
+    if review is None:
+        # Cada revisión estrena editores: si se reutilizaran los de un procesado
+        # anterior, sus ediciones se aplicarían sobre el resultado nuevo.
+        review_id = st.session_state.get("review_count", 0) + 1
+        st.session_state["review_count"] = review_id
+        review = reviews[document_key] = {
+            "id": review_id,
+            "entities": result["entities"],
+            "validated": False,
+        }
+    return review
+
+
+def _set_validated(document_key: str, validated: bool) -> None:
+    review = st.session_state["document_reviews"][document_key]
+    review["validated"] = validated
+    if validated:
+        # La copia validada es la que usa la consulta al documento, hasta que se
+        # valide otra: las ediciones posteriores no la cambian.
+        review["validated_entities"] = review["entities"]
+
+
+def _show_review(document_key: str, result: dict) -> None:
+    """Tablas editables, su validación y la marca de revisión humana."""
+    review = _review(document_key, result)
+    document_type = result["document_type"]
+    editor_key = f"editor:{review['id']}"
+    if f"{editor_key}:{TABLE_FIELDS}" not in st.session_state:
+        # Los editores son nuevos: es la primera vez que se muestran, o Streamlit
+        # ha descartado sus ediciones porque se ha estado viendo otro documento.
+        # Parten del JSON ya corregido, para no perder lo editado.
+        review["tables"] = entities_to_tables(document_type, review["entities"])
+
+    validation_area = st.container()
+    edited = {}
+    for name, table in review["tables"].items():
+        st.markdown(f"##### {TABLE_TITLES[name]}")
+        is_fields_table = name == TABLE_FIELDS
+        edited[name] = st.data_editor(
+            table,
+            key=f"{editor_key}:{name}",
+            hide_index=True,
+            width="stretch",
+            num_rows="fixed" if is_fields_table else "dynamic",
+            disabled=["campo"] if is_fields_table else False,
+            on_change=_set_validated,
+            args=(document_key, False),
+        )
+
+    validation = validate_tables(document_type, edited)
+    review["entities"] = validation.data
+    with validation_area:
+        if validation.is_valid:
+            st.success("El JSON cumple el esquema.")
+        else:
+            errors = "\n".join(f"- {error}" for error in validation.errors)
+            st.warning(f"El JSON no cumple el esquema:\n{errors}")
+        missing_fields = ", ".join(f"`{field}`" for field in validation.missing_fields)
+        st.markdown(f"**Campos ausentes:** {missing_fields or 'ninguno'}")
+
+    button_column, review_column = st.columns([1, 2], vertical_alignment="center")
+    button_column.button(
+        "Marcar como validado",
+        disabled=not validation.is_valid,
+        on_click=_set_validated,
+        args=(document_key, True),
+    )
+    if review["validated"]:
+        review_column.success("Validado por una persona.")
+    elif validation.is_valid:
+        review_column.caption("Pendiente de validación humana.")
+    else:
+        review_column.caption("Corrige los errores para poder validarlo.")
+
+    with st.expander("JSON editado"):
+        st.json(validation.data)
+
+
+def _show_result(document_key: str, result: dict) -> None:
+    """Muestra el resultado de un documento: tipo, revisión de tablas y llamadas."""
     if result.get("error"):
         stage = STAGE_LABELS.get(result.get("error_stage"), "proceso")
         st.error(f"Error en la {stage}: {result['error']}")
@@ -95,20 +188,11 @@ def _show_result(result: dict) -> None:
     st.markdown(f"**Tipo de documento:** {_format_document_type(document_type)}")
 
     validation = result.get("validation")
-    if validation is not None:
-        if validation.is_valid:
-            st.success("El JSON extraído cumple el esquema.")
-        else:
-            errors = "\n".join(f"- {error}" for error in validation.errors)
-            st.warning(f"El JSON extraído no cumple el esquema:\n{errors}")
-
-    entities = result.get("entities")
-    if isinstance(entities, dict):
-        missing_fields = ", ".join(f"`{field}`" for field in validation.missing_fields)
-        st.markdown(f"**Campos ausentes:** {missing_fields or 'ninguno'}")
-        for name, table in entities_to_tables(document_type, entities).items():
-            st.markdown(f"##### {TABLE_TITLES[name]}")
-            st.dataframe(table, hide_index=True, width="stretch")
+    if isinstance(result.get("entities"), dict):
+        _show_review(document_key, result)
+    elif validation is not None:
+        errors = "\n".join(f"- {error}" for error in validation.errors)
+        st.warning(f"El JSON extraído no cumple el esquema:\n{errors}")
 
     calls = [
         {
@@ -130,7 +214,7 @@ def _show_result(result: dict) -> None:
 
     extraction = result.get("extraction")
     if extraction is not None:
-        with st.expander("JSON en bruto"):
+        with st.expander("JSON en bruto del modelo"):
             st.code(extraction.content, language="json")
 
 
@@ -288,7 +372,7 @@ with document_tab:
         with extraction_column:
             st.markdown("#### Datos extraídos")
             if isinstance(current_result, dict):
-                _show_result(current_result)
+                _show_result(document_key, current_result)
             else:
                 st.info("Los resultados se mostrarán al procesar el documento.")
 
@@ -311,6 +395,8 @@ with document_tab:
                 else:
                     results = st.session_state.setdefault("document_results", {})
                     results[document_key] = processed_result
+                    # Un resultado nuevo se revisa desde cero.
+                    st.session_state.get("document_reviews", {}).pop(document_key, None)
                     st.rerun()
             else:
                 st.caption("Pulsa el botón para clasificar y extraer los datos.")
@@ -365,6 +451,22 @@ with chat_tab:
                 stored_fields.update(extracted_field)
                 st.rerun()
 
+    review = st.session_state.get("document_reviews", {}).get(document_key, {})
+    validated_entities = review.get("validated_entities")
+    if has_processed_document:
+        if validated_entities is None:
+            st.caption(
+                "El chat responde con el JSON extraído por el modelo. Las "
+                "correcciones contarán cuando marques el resultado como validado."
+            )
+        elif review["validated"]:
+            st.caption("El chat responde con el JSON validado.")
+        else:
+            st.caption(
+                "El chat responde con la última versión validada. Hay cambios "
+                "posteriores sin validar."
+            )
+
     chat_histories = st.session_state.setdefault("chat_histories", {})
     history = (
         chat_histories.setdefault(document_key, []) if document_key is not None else []
@@ -376,8 +478,31 @@ with chat_tab:
             if evidence:
                 st.caption("Campos que respaldan la respuesta:")
                 st.code(
-                    json.dumps(evidence, ensure_ascii=False, indent=2),
+                    json.dumps(
+                        [
+                            {
+                                key: value
+                                for key, value in item.items()
+                                if key != "changes"
+                            }
+                            for item in evidence
+                        ],
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
                     language="json",
+                )
+            # Varias evidencias pueden compartir un cambio: se muestra una vez.
+            corrected_fields = {
+                change["field"]: change["original"]
+                for item in evidence
+                for change in item.get("changes", [])
+            }
+            for field, original in corrected_fields.items():
+                original_text = json.dumps(original, ensure_ascii=False)
+                st.caption(
+                    f"Corregido por una persona: `{field}`. "
+                    f"El modelo extrajo: `{original_text}`"
                 )
 
     question = st.chat_input(
@@ -401,6 +526,7 @@ with chat_tab:
                         }
                         for message in history[:-1]
                     ],
+                    validated_entities,
                 )
         except ErrorProcesamiento as error:
             st.error(str(error))
