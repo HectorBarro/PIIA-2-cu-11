@@ -32,10 +32,21 @@ BILL = {
 
 
 class FakeModelClient:
-    def __init__(self, *, question_content=None, additional_field_content=None):
+    def __init__(
+        self,
+        *,
+        question_content=None,
+        batch_question_content=None,
+        additional_field_content=None,
+    ):
         self.question_content = question_content or (
             '{"status":"answered","answer":"Hospital Central",'
             '"evidence":[{"source":"entities","field":"hospital"}]}'
+        )
+        self.batch_question_content = batch_question_content or (
+            '{"answers":[{"id":"hospital","status":"answered",'
+            '"answer":"Hospital Central","evidence":['
+            '{"source":"entities","field":"hospital.name"}]}]}'
         )
         self.additional_field_content = additional_field_content or (
             '{"found":true,"value":"Habitación 12"}'
@@ -45,6 +56,10 @@ class FakeModelClient:
     def answer_question(self, context, question, history):
         self.calls.append(("answer_question", context, question, history))
         return ModelResponse(self.question_content, 0.1, 10, 2, 1)
+
+    def answer_questions(self, context, questions):
+        self.calls.append(("answer_questions", context, questions))
+        return ModelResponse(self.batch_question_content, 0.1, 10, 2, 1)
 
     def extract_additional_field(self, document_type, image_data_url, field_name):
         self.calls.append(
@@ -165,6 +180,66 @@ def test_responder_pregunta_verifica_y_devuelve_citas_del_json(monkeypatch):
     }
     assert client.calls[0][0] == "answer_question"
     assert "Hospital Central" in str(client.calls[0][1])
+
+
+def test_responder_preguntas_consulta_un_lote_y_devuelve_resultados_en_orden():
+    client = FakeModelClient(
+        batch_question_content=(
+            '{"answers":['
+            '{"id":"weather","status":"out_of_scope","answer":"Soleado",'
+            '"evidence":[]},'
+            '{"id":"hospital","status":"answered","answer":"Hospital Central",'
+            '"evidence":[{"source":"entities","field":"hospital.name"}]}]}'
+        )
+    )
+    questions = [
+        {"id": "hospital", "question": "¿De qué hospital es?"},
+        {"id": "weather", "question": "¿Qué tiempo hace?"},
+    ]
+    result = {
+        "document_type": "bill",
+        "entities": {"hospital": {"name": "Hospital Central"}},
+        "additional_fields": {},
+    }
+
+    answers = integraciones.responder_preguntas(questions, result, model_client=client)
+
+    assert [answer["id"] for answer in answers] == ["hospital", "weather"]
+    assert answers[0] == {
+        "id": "hospital",
+        "status": "answered",
+        "answer": "Hospital Central",
+        "evidence": [
+            {
+                "source": "entities",
+                "field": "hospital.name",
+                "value": "Hospital Central",
+            }
+        ],
+    }
+    assert answers[1]["status"] == "out_of_scope"
+    assert [call[0] for call in client.calls] == ["answer_questions"]
+
+
+def test_responder_preguntas_rechaza_ids_que_no_corresponden_al_lote():
+    client = FakeModelClient(
+        batch_question_content=(
+            '{"answers":[{"id":"unexpected","status":"missing",'
+            '"answer":"","evidence":[]}]}'
+        )
+    )
+    result = {
+        "document_type": "bill",
+        "entities": {"hospital": {"name": "Hospital Central"}},
+        "additional_fields": {},
+    }
+
+    with pytest.raises(ErrorProcesamiento, match="cada pregunta del lote"):
+        integraciones.responder_preguntas(
+            [{"id": "hospital", "question": "¿Qué hospital?"}],
+            result,
+            model_client=client,
+        )
 
 
 def test_responder_pregunta_puede_citar_el_tipo_del_documento(monkeypatch):
@@ -315,12 +390,10 @@ def test_extraer_campo_adicional_informa_si_no_se_encuentra(monkeypatch):
         integraciones.extraer_campo_adicional(JPEG_BYTES, "room number", result)
 
 
-def _question_client(monkeypatch, evidence):
-    """Cliente simulado cuya respuesta cita los campos de `evidence`."""
+def _question_client(monkeypatch, fields):
+    """Cliente simulado cuyo plan de consulta elige los campos de `fields`."""
     client = FakeModelClient(
-        question_content=json.dumps(
-            {"status": "answered", "answer": "Respuesta", "evidence": evidence}
-        )
+        question_content=json.dumps({"action": "lookup", "fields": fields})
     )
     monkeypatch.setattr(integraciones, "_model_client", lambda: client)
     return client
@@ -343,7 +416,14 @@ def _bill_result():
     }
 
 
-def test_responder_pregunta_sin_json_validado_no_envia_cambios(monkeypatch):
+MRN_CHANGE = {
+    "field": "patient.mrn",
+    "original": "1039485",
+    "validated": "MRN-1039485",
+}
+
+
+def test_responder_pregunta_sin_json_validado_responde_con_el_del_modelo(monkeypatch):
     client = _question_client(
         monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
     )
@@ -352,14 +432,15 @@ def test_responder_pregunta_sin_json_validado_no_envia_cambios(monkeypatch):
     answer = integraciones.responder_pregunta("¿Cuál es el MRN?", result)
 
     context = client.calls[0][1]
-    assert "changes" not in context
+    assert set(context) == {"document_type", "entities", "additional_fields"}
     assert context["entities"] == result["entities"]
+    assert answer["answer"] == "El valor de `patient.mrn` es 1039485."
     assert answer["evidence"] == [
         {"source": "entities", "field": "patient.mrn", "value": "1039485"}
     ]
 
 
-def test_responder_pregunta_envia_el_json_validado_y_sus_cambios(monkeypatch):
+def test_responder_pregunta_envia_solo_el_json_validado(monkeypatch):
     client = _question_client(
         monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
     )
@@ -369,36 +450,44 @@ def test_responder_pregunta_envia_el_json_validado_y_sus_cambios(monkeypatch):
     integraciones.responder_pregunta("¿Cuál es el MRN?", result, None, validated)
 
     context = client.calls[0][1]
+    assert set(context) == {"document_type", "entities", "additional_fields"}
     assert context["entities"] == validated
-    assert [change["field"] for change in context["changes"]] == [
-        "patient.mrn",
-        "procedures",
-    ]
-    assert context["changes"][0] == {
-        "field": "patient.mrn",
-        "original": "1039485",
-        "validated": "MRN-1039485",
-    }
-    # El JSON del modelo no viaja entero: sus valores solo están en los cambios.
-    assert set(context) == {
-        "document_type",
-        "entities",
-        "additional_fields",
-        "changes",
-    }
+    # Ni el JSON del modelo ni sus cambios viajan a Groq, que solo elige rutas.
+    assert '"1039485"' not in json.dumps(context)
+    assert result["entities"]["patient"]["mrn"] == "1039485"
 
 
-def test_responder_pregunta_sin_cambios_envia_la_lista_vacia(monkeypatch):
-    client = _question_client(
-        monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
+def test_responder_pregunta_avisa_del_dato_corregido_por_una_persona(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", _bill_result(), None, _validated_bill()
     )
+
+    assert answer["status"] == "answered"
+    assert answer["answer"] == (
+        "El valor de `patient.mrn` es MRN-1039485. Una persona corrigió "
+        "`patient.mrn`; el modelo había extraído 1039485."
+    )
+    assert answer["evidence"] == [
+        {
+            "source": "entities",
+            "field": "patient.mrn",
+            "value": "MRN-1039485",
+            "changes": [MRN_CHANGE],
+        }
+    ]
+
+
+def test_responder_pregunta_sin_cambios_no_avisa(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
     result = _bill_result()
 
     answer = integraciones.responder_pregunta(
         "¿Cuál es el MRN?", result, None, result["entities"]
     )
 
-    assert client.calls[0][1]["changes"] == []
+    assert answer["answer"] == "El valor de `patient.mrn` es 1039485."
     assert "changes" not in answer["evidence"][0]
 
 
@@ -413,18 +502,12 @@ def test_responder_pregunta_marca_las_evidencias_de_campos_cambiados(monkeypatch
             {"source": "metadata", "field": "document_type"},
         ],
     )
-    result = _bill_result()
     validated = _validated_bill()
 
     answer = integraciones.responder_pregunta(
-        "¿Qué se ha corregido?", result, None, validated
+        "¿Qué se ha corregido?", _bill_result(), None, validated
     )
 
-    mrn_change = {
-        "field": "patient.mrn",
-        "original": "1039485",
-        "validated": "MRN-1039485",
-    }
     procedures_change = {
         "field": "procedures",
         "original": BILL["procedures"],
@@ -432,9 +515,42 @@ def test_responder_pregunta_marca_las_evidencias_de_campos_cambiados(monkeypatch
     }
     mrn, procedure, patient, hospital, metadata = answer["evidence"]
     assert mrn["value"] == "MRN-1039485"
-    assert mrn["changes"] == [mrn_change]
+    assert mrn["changes"] == [MRN_CHANGE]
     assert procedure["value"] == "Venipuncture"
     assert procedure["changes"] == [procedures_change]
-    assert patient["changes"] == [mrn_change]
+    assert patient["changes"] == [MRN_CHANGE]
     assert "changes" not in hospital
     assert "changes" not in metadata
+    # Cada cambio se menciona una vez, aunque lo compartan dos evidencias.
+    assert answer["answer"].count("Una persona corrigió `patient.mrn`") == 1
+    assert answer["answer"].count("Una persona corrigió `procedures`") == 1
+
+
+def test_responder_pregunta_avisa_si_el_modelo_no_habia_extraido_el_dato(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
+    result = _bill_result()
+    result["entities"]["patient"]["mrn"] = None
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", result, None, _validated_bill()
+    )
+
+    assert answer["answer"].endswith(
+        "Una persona corrigió `patient.mrn`; el modelo no había extraído ningún valor."
+    )
+
+
+def test_responder_pregunta_avisa_si_una_persona_vacio_el_dato(monkeypatch):
+    _question_client(monkeypatch, [{"source": "entities", "field": "patient.mrn"}])
+    result = _bill_result()
+    validated = {**BILL, "patient": {**BILL["patient"], "mrn": None}}
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", result, None, validated
+    )
+
+    assert answer["status"] == "missing"
+    assert answer["evidence"] == []
+    assert answer["answer"].endswith(
+        "Una persona corrigió `patient.mrn`; el modelo había extraído 1039485."
+    )

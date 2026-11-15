@@ -15,6 +15,7 @@ from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_DISCHARGE_SUMMARY,
     DOCUMENT_TYPES,
     build_additional_field_request,
+    build_batch_question_request,
     build_classification_request,
     build_extraction_request,
     build_question_request,
@@ -177,6 +178,13 @@ class ModelClient:
     ) -> ModelResponse:
         """Responde usando el contexto JSON, sin enviar la imagen al modelo."""
         messages, response_format = build_question_request(context, question, history)
+        return self.complete(messages, response_format)
+
+    def answer_questions(
+        self, context: dict[str, object], questions: list[dict[str, str]]
+    ) -> ModelResponse:
+        """Responde varias preguntas sobre el mismo contexto en una petición."""
+        messages, response_format = build_batch_question_request(context, questions)
         return self.complete(messages, response_format)
 
     def extract_additional_field(

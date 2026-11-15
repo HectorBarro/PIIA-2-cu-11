@@ -32,11 +32,13 @@ Tres cambios sobre la consulta al documento que ya existe (`responder_pregunta()
    responder_pregunta(pregunta, resultado, historial=None, entidades_validadas=None)
    ```
 
+   La consulta funciona como un planificador: Groq traduce la pregunta a rutas del JSON y `src/` resuelve esas rutas y redacta la respuesta con sus valores. Sobre ese diseño:
    - Sin `entidades_validadas`, hace exactamente lo de ahora.
-   - Con `entidades_validadas`, el contexto que envía a Groq lleva en `entities` el JSON validado y una clave nueva `changes` con el resultado de `entity_changes(resultado["entities"], entidades_validadas)`, aunque esté vacío. No envía el JSON del modelo completo.
-   - Las evidencias se siguen comprobando contra el contexto enviado, es decir, contra el JSON validado.
-   - Cada evidencia de origen `entities` lleva además una clave `changes` con los cambios que la afectan: los que tienen su misma ruta, una ruta que la contiene (`procedures` para `procedures.0.desc`) o una ruta contenida en ella (`patient.mrn` para `patient`). Si no la afecta ninguno, la evidencia no lleva esa clave. Las evidencias de `additional_fields` y `metadata` no la llevan nunca.
-   - `QUESTION_SYSTEM_PROMPT` explica la clave `changes` del contexto y pide que, cuando la respuesta use un campo que está en `changes` o dentro de uno, diga que una persona lo corrigió y cuál era el valor del modelo. La respuesta se da siempre con el valor validado, y `changes` no se cita como origen de una evidencia.
+   - Con `entidades_validadas`, el contexto que envía a Groq lleva en `entities` el JSON validado. No envía el JSON del modelo ni la lista de cambios: Groq solo elige rutas y no los necesita.
+   - Las rutas se resuelven contra el contexto enviado, es decir, contra el JSON validado: la respuesta se da siempre con el valor validado.
+   - Los cambios son `entity_changes(resultado["entities"], entidades_validadas)`. Cada evidencia de origen `entities` lleva además una clave `changes` con los cambios que la afectan: los que tienen su misma ruta, una ruta que la contiene (`procedures` para `procedures.0.desc`) o una ruta contenida en ella (`patient.mrn` para `patient`). Si no la afecta ninguno, la evidencia no lleva esa clave. Las evidencias de `additional_fields` y `metadata` no la llevan nunca.
+   - La respuesta añade una frase por cada cambio de sus evidencias, una sola vez aunque lo compartan varias: «Una persona corrigió `patient.mrn`; el modelo había extraído 1039485.». Si el modelo no había extraído ningún valor, la frase lo dice.
+   - Si el campo por el que se pregunta está vacío en el JSON validado y lo afecta un cambio, la respuesta de dato ausente añade la misma frase: una persona vació lo que el modelo había extraído.
 
 ### Cambios en la app
 - La llamada a `responder_pregunta()` pasa `validated_entities` de la revisión del documento (o `None` si no hay). Desaparece `_reviewed_result()`.
@@ -49,9 +51,9 @@ Tres cambios sobre la consulta al documento que ya existe (`responder_pregunta()
 ## Por qué
 Tras `specs/edicion-exportacion.md` la persona usuaria corrige las entidades, pero el chat recibe el JSON editado en cuanto cambia una celda, aunque esté a medias o no cumpla el esquema. Atarlo a la validación hace que el chat solo trabaje con datos que alguien ha dado por buenos, y da al botón un efecto visible.
 
-Cuando el dato por el que se pregunta se ha corregido, quien pregunta tiene que saberlo: la respuesta ya no es lo que leyó el modelo en la imagen. El aviso se calcula en `src/`, sobre las evidencias, para que no dependa de que el modelo lo mencione; el prompt solo lo refuerza en el texto de la respuesta.
+Cuando el dato por el que se pregunta se ha corregido, quien pregunta tiene que saberlo: la respuesta ya no es lo que leyó el modelo en la imagen. El aviso se calcula y se redacta en `src/`, sobre las evidencias, así que no depende de que el modelo lo mencione y se prueba sin red.
 
-Se envía la lista de cambios y no los dos JSON porque los modelos comparan mal dos documentos, porque duplicar el contexto gasta una cuota diaria de Groq que ya se ha agotado en dos pruebas, y porque una lista calculada en `src/` se prueba sin red.
+No se envían a Groq ni el JSON del modelo ni la lista de cambios porque Groq solo traduce la pregunta a rutas: no redacta la respuesta ni compara valores, y ampliar el contexto gastaría una cuota diaria que ya se ha agotado en dos pruebas.
 
 Las listas se comparan enteras porque borrar o añadir una fila desplaza las demás, y comparar por posición daría cambios falsos. Es el criterio de `compare_extraction()`.
 
@@ -61,7 +63,7 @@ Las listas se comparan enteras porque borrar o añadir una fila desplaza las dem
 - Las preguntas siguen sin enviar la imagen a Groq, y cada pregunta sigue siendo una sola llamada.
 - Lo que se valida cumple siempre el esquema, porque el botón solo se activa con un JSON válido. No se añade otra validación.
 - `PROMPT_VERSION` no cambia: identifica los prompts de clasificación y extracción que mide `script/prueba_modelo.py`.
-- No cambian `procesar_documento()`, `extraer_campo_adicional()` ni `QUESTION_RESPONSE_SCHEMA`.
+- No cambian `procesar_documento()`, `extraer_campo_adicional()`, `responder_preguntas()`, `QUESTION_SYSTEM_PROMPT` ni `QUESTION_RESPONSE_SCHEMA`. Las consultas por lotes de `responder_preguntas()` siguen usando el JSON del modelo: la app no las usa.
 - Queda fuera: la exportación, editar o borrar campos adicionales, guardar más versiones que la del modelo y la última validada, reescribir las respuestas anteriores del historial y comparar con la verdad de referencia.
 
 ## Criterios de aceptación
@@ -73,11 +75,13 @@ Las listas se comparan enteras porque borrar o añadir una fila desplaza las dem
   - no devuelve cambios entre `null`, `[]`, `""` y una clave ausente, ni entre `243` y `243.0`;
   - no devuelve cambios entre una factura y un informe de alta de ejemplo y el resultado de pasarlos por `entities_to_tables()` y `tables_to_entities()`.
 - `tests/test_integraciones.py` comprueba, sin red y con el cliente simulado, que `responder_pregunta()`:
-  - sin `entidades_validadas` envía un contexto sin la clave `changes` y con las entidades del resultado;
-  - con `entidades_validadas` envía esas entidades y la lista de cambios, y el valor original de un campo cambiado solo aparece dentro de `changes`;
+  - sin `entidades_validadas` envía las entidades del resultado y responde con ellas, sin aviso;
+  - con `entidades_validadas` envía esas entidades, y el contexto no lleva ni la clave `changes` ni el valor original de un campo cambiado;
   - devuelve con `changes` una evidencia sobre un campo cambiado, una sobre un elemento de una lista cambiada (`procedures.0.desc`) y una sobre un objeto que contiene un campo cambiado (`patient`);
-  - devuelve sin `changes` una evidencia sobre un campo que no ha cambiado y una de `metadata`.
-- `tests/test_prompts.py` comprueba que `QUESTION_SYSTEM_PROMPT` nombra la clave `changes`.
+  - devuelve sin `changes` una evidencia sobre un campo que no ha cambiado y una de `metadata`;
+  - responde sobre un campo cambiado con el valor validado y la frase del aviso, con el valor del modelo o diciendo que no había extraído ninguno;
+  - menciona una sola vez un cambio que comparten dos evidencias;
+  - añade el aviso a la respuesta de dato ausente cuando una persona vació el campo.
 - `tests/test_app.py` comprueba con `AppTest`, sin red y sustituyendo `responder_pregunta()`, que:
   - con ediciones sin validar, el chat recibe `None` como `entidades_validadas` y la pestaña dice que responde con el JSON del modelo;
   - tras pulsar «Marcar como validado», recibe el JSON editado y la pestaña dice que responde con el JSON validado;

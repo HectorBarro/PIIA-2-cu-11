@@ -4,10 +4,12 @@ import pytest
 
 from procesamiento_documental.prompts import (
     ADDITIONAL_FIELD_RESPONSE_SCHEMA,
+    BATCH_QUESTION_RESPONSE_SCHEMA,
     CLASSIFICATION_SCHEMA,
     DOCUMENT_TYPES,
     QUESTION_RESPONSE_SCHEMA,
     build_additional_field_request,
+    build_batch_question_request,
     build_classification_request,
     build_extraction_request,
     build_question_request,
@@ -76,6 +78,44 @@ def test_question_request_uses_semantically_matching_additional_fields():
     assert "entities.financials.total_charges" in messages[0]["content"]
 
 
+def test_batch_question_request_sends_only_questions_and_strict_schema():
+    questions = [
+        {
+            "id": "hospital",
+            "question": "¿Qué hospital aparece?",
+            "expected_field": "hospital.name",
+        },
+        {"id": "weather", "question": "¿Qué tiempo hace?"},
+    ]
+
+    messages, response_format = build_batch_question_request(
+        {"entities": {"hospital": {"name": "Central"}}}, questions
+    )
+
+    assert "Central" in messages[1]["content"]
+    assert '"id": "hospital"' in messages[1]["content"]
+    assert "expected_field" not in messages[1]["content"]
+    assert "¿Qué tiempo hace?" in messages[1]["content"]
+    assert "independently" in messages[0]["content"]
+    assert "data:image" not in messages[1]["content"]
+    assert response_format["json_schema"]["schema"] == BATCH_QUESTION_RESPONSE_SCHEMA
+    assert response_format["json_schema"]["strict"] is True
+
+
+def test_batch_question_request_rejects_empty_or_duplicate_ids():
+    with pytest.raises(ValueError, match="al menos una"):
+        build_batch_question_request({}, [])
+
+    with pytest.raises(ValueError, match="id único"):
+        build_batch_question_request(
+            {},
+            [
+                {"id": "same", "question": "Primera"},
+                {"id": "same", "question": "Segunda"},
+            ],
+        )
+
+
 def test_additional_field_request_includes_image_and_strict_response_schema():
     messages, response_format = build_additional_field_request(
         "bill", IMAGE_URL, "room number"
@@ -92,18 +132,3 @@ def test_additional_field_request_includes_image_and_strict_response_schema():
 def test_additional_field_request_rejects_unknown_document_type():
     with pytest.raises(ValueError):
         build_additional_field_request("invoice", IMAGE_URL, "room number")
-
-
-def test_question_prompt_explains_the_changes_made_by_a_person():
-    context = {
-        "entities": {"patient": {"mrn": "MRN-1039485"}},
-        "changes": [
-            {"field": "patient.mrn", "original": "1039485", "validated": "MRN-1039485"}
-        ],
-    }
-
-    messages, _ = build_question_request(context, "¿Cuál es el MRN?")
-
-    assert '"changes"' in messages[0]["content"]
-    assert "a person corrected it" in messages[0]["content"]
-    assert '"original": "1039485"' in messages[1]["content"]
