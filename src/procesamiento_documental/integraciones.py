@@ -2,12 +2,13 @@
 
 import json
 from functools import lru_cache
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.ingesta import image_to_data_url
 from procesamiento_documental.pipeline import process_document
 from procesamiento_documental.prompts import DOCUMENT_TYPES
+from procesamiento_documental.revision import EntityChange, entity_changes
 from procesamiento_documental.validacion import ValidationResult
 
 
@@ -33,11 +34,16 @@ class ResultadoProcesamiento(TypedDict):
 
 
 class EvidenciaPregunta(TypedDict):
-    """Campo del JSON que respalda una respuesta."""
+    """Campo del JSON que respalda una respuesta.
+
+    `changes` solo está si una persona corrigió el campo, uno que lo contiene o
+    uno contenido en él: son esos cambios, con el valor que extrajo el modelo.
+    """
 
     source: Literal["entities", "additional_fields", "metadata"]
     field: str
     value: object
+    changes: NotRequired[list[EntityChange]]
 
 
 class ResultadoPregunta(TypedDict):
@@ -114,8 +120,14 @@ def responder_pregunta(
     pregunta: str,
     resultado: ResultadoProcesamiento | None,
     historial: list[dict[str, object]] | None = None,
+    entidades_validadas: dict[str, object] | None = None,
 ) -> ResultadoPregunta:
-    """Responde usando exclusivamente las entidades JSON y cita sus campos."""
+    """Responde usando exclusivamente las entidades JSON y cita sus campos.
+
+    Con `entidades_validadas`, el JSON que una persona ha dado por bueno,
+    responde con él en lugar del que extrajo el modelo. El modelo recibe además
+    los cambios entre los dos, y cada evidencia lleva los que la afectan.
+    """
     if not pregunta.strip():
         raise ErrorProcesamiento("consulta", "Escribe una pregunta.")
     if (
@@ -132,6 +144,11 @@ def responder_pregunta(
         "entities": resultado["entities"],
         "additional_fields": resultado.get("additional_fields", {}),
     }
+    changes: list[EntityChange] = []
+    if entidades_validadas is not None:
+        changes = entity_changes(resultado["entities"], entidades_validadas)
+        context["entities"] = entidades_validadas
+        context["changes"] = changes
     client = _model_client()
     try:
         response = client.answer_question(context, pregunta, historial)
@@ -201,7 +218,17 @@ def responder_pregunta(
                 "answer": _MISSING_ANSWER,
                 "evidence": [],
             }
-        evidence.append({"source": source, "field": field, "value": value})
+        evidence_item: EvidenciaPregunta = {
+            "source": source,
+            "field": field,
+            "value": value,
+        }
+        related_changes = (
+            _related_changes(changes, field) if source == "entities" else []
+        )
+        if related_changes:
+            evidence_item["changes"] = related_changes
+        evidence.append(evidence_item)
 
     answer = response_data["answer"].strip()
     if not answer or not evidence:
@@ -271,6 +298,19 @@ def extraer_campo_adicional(
             f"No se encontró el campo {field_name!r} en el documento.",
         )
     return {field_name: value}
+
+
+def _related_changes(changes: list[EntityChange], field: str) -> list[EntityChange]:
+    """Cambios en el campo citado, en uno que lo contiene o en uno contenido en él."""
+    return [
+        change
+        for change in changes
+        if _is_inside(field, change["field"]) or _is_inside(change["field"], field)
+    ]
+
+
+def _is_inside(field: str, parent: str) -> bool:
+    return field == parent or field.startswith(f"{parent}.")
 
 
 def _context_value(context: dict[str, object], source: str, field: str) -> object:

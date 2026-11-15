@@ -92,3 +92,18 @@ def test_additional_field_request_includes_image_and_strict_response_schema():
 def test_additional_field_request_rejects_unknown_document_type():
     with pytest.raises(ValueError):
         build_additional_field_request("invoice", IMAGE_URL, "room number")
+
+
+def test_question_prompt_explains_the_changes_made_by_a_person():
+    context = {
+        "entities": {"patient": {"mrn": "MRN-1039485"}},
+        "changes": [
+            {"field": "patient.mrn", "original": "1039485", "validated": "MRN-1039485"}
+        ],
+    }
+
+    messages, _ = build_question_request(context, "¿Cuál es el MRN?")
+
+    assert '"changes"' in messages[0]["content"]
+    assert "a person corrected it" in messages[0]["content"]
+    assert '"original": "1039485"' in messages[1]["content"]

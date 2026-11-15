@@ -114,7 +114,12 @@ def _review(document_key: str, result: dict) -> dict:
 
 
 def _set_validated(document_key: str, validated: bool) -> None:
-    st.session_state["document_reviews"][document_key]["validated"] = validated
+    review = st.session_state["document_reviews"][document_key]
+    review["validated"] = validated
+    if validated:
+        # La copia validada es la que usa la consulta al documento, hasta que se
+        # valide otra: las ediciones posteriores no la cambian.
+        review["validated_entities"] = review["entities"]
 
 
 def _show_review(document_key: str, result: dict) -> None:
@@ -171,12 +176,6 @@ def _show_review(document_key: str, result: dict) -> None:
 
     with st.expander("JSON editado"):
         st.json(validation.data)
-
-
-def _reviewed_result(document_key: str, result: dict) -> dict:
-    """El resultado con las entidades que ha corregido la persona, si las hay."""
-    review = st.session_state.get("document_reviews", {}).get(document_key)
-    return {**result, "entities": review["entities"]} if review else result
 
 
 def _show_result(document_key: str, result: dict) -> None:
@@ -452,6 +451,22 @@ with chat_tab:
                 stored_fields.update(extracted_field)
                 st.rerun()
 
+    review = st.session_state.get("document_reviews", {}).get(document_key, {})
+    validated_entities = review.get("validated_entities")
+    if has_processed_document:
+        if validated_entities is None:
+            st.caption(
+                "El chat responde con el JSON extraído por el modelo. Las "
+                "correcciones contarán cuando marques el resultado como validado."
+            )
+        elif review["validated"]:
+            st.caption("El chat responde con el JSON validado.")
+        else:
+            st.caption(
+                "El chat responde con la última versión validada. Hay cambios "
+                "posteriores sin validar."
+            )
+
     chat_histories = st.session_state.setdefault("chat_histories", {})
     history = (
         chat_histories.setdefault(document_key, []) if document_key is not None else []
@@ -463,8 +478,31 @@ with chat_tab:
             if evidence:
                 st.caption("Campos que respaldan la respuesta:")
                 st.code(
-                    json.dumps(evidence, ensure_ascii=False, indent=2),
+                    json.dumps(
+                        [
+                            {
+                                key: value
+                                for key, value in item.items()
+                                if key != "changes"
+                            }
+                            for item in evidence
+                        ],
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
                     language="json",
+                )
+            # Varias evidencias pueden compartir un cambio: se muestra una vez.
+            corrected_fields = {
+                change["field"]: change["original"]
+                for item in evidence
+                for change in item.get("changes", [])
+            }
+            for field, original in corrected_fields.items():
+                original_text = json.dumps(original, ensure_ascii=False)
+                st.caption(
+                    f"Corregido por una persona: `{field}`. "
+                    f"El modelo extrajo: `{original_text}`"
                 )
 
     question = st.chat_input(
@@ -479,7 +517,7 @@ with chat_tab:
             with st.spinner("Consultando los datos del documento..."):
                 answer = responder_pregunta(
                     question,
-                    _reviewed_result(document_key, current_result),
+                    current_result,
                     [
                         {
                             key: value
@@ -488,6 +526,7 @@ with chat_tab:
                         }
                         for message in history[:-1]
                     ],
+                    validated_entities,
                 )
         except ErrorProcesamiento as error:
             st.error(str(error))

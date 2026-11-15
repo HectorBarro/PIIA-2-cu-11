@@ -313,3 +313,128 @@ def test_extraer_campo_adicional_informa_si_no_se_encuentra(monkeypatch):
 
     with pytest.raises(ErrorProcesamiento, match="No se encontró el campo"):
         integraciones.extraer_campo_adicional(JPEG_BYTES, "room number", result)
+
+
+def _question_client(monkeypatch, evidence):
+    """Cliente simulado cuya respuesta cita los campos de `evidence`."""
+    client = FakeModelClient(
+        question_content=json.dumps(
+            {"status": "answered", "answer": "Respuesta", "evidence": evidence}
+        )
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    return client
+
+
+def _validated_bill():
+    """La factura con el MRN y los procedimientos corregidos por una persona."""
+    return {
+        **BILL,
+        "patient": {**BILL["patient"], "mrn": "MRN-1039485"},
+        "procedures": [{"desc": "Venipuncture", "cpt": "36415", "price": 15}],
+    }
+
+
+def _bill_result():
+    return {
+        "document_type": "bill",
+        "entities": {**BILL, "patient": {**BILL["patient"], "mrn": "1039485"}},
+        "additional_fields": {},
+    }
+
+
+def test_responder_pregunta_sin_json_validado_no_envia_cambios(monkeypatch):
+    client = _question_client(
+        monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
+    )
+    result = _bill_result()
+
+    answer = integraciones.responder_pregunta("¿Cuál es el MRN?", result)
+
+    context = client.calls[0][1]
+    assert "changes" not in context
+    assert context["entities"] == result["entities"]
+    assert answer["evidence"] == [
+        {"source": "entities", "field": "patient.mrn", "value": "1039485"}
+    ]
+
+
+def test_responder_pregunta_envia_el_json_validado_y_sus_cambios(monkeypatch):
+    client = _question_client(
+        monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
+    )
+    result = _bill_result()
+    validated = _validated_bill()
+
+    integraciones.responder_pregunta("¿Cuál es el MRN?", result, None, validated)
+
+    context = client.calls[0][1]
+    assert context["entities"] == validated
+    assert [change["field"] for change in context["changes"]] == [
+        "patient.mrn",
+        "procedures",
+    ]
+    assert context["changes"][0] == {
+        "field": "patient.mrn",
+        "original": "1039485",
+        "validated": "MRN-1039485",
+    }
+    # El JSON del modelo no viaja entero: sus valores solo están en los cambios.
+    assert set(context) == {
+        "document_type",
+        "entities",
+        "additional_fields",
+        "changes",
+    }
+
+
+def test_responder_pregunta_sin_cambios_envia_la_lista_vacia(monkeypatch):
+    client = _question_client(
+        monkeypatch, [{"source": "entities", "field": "patient.mrn"}]
+    )
+    result = _bill_result()
+
+    answer = integraciones.responder_pregunta(
+        "¿Cuál es el MRN?", result, None, result["entities"]
+    )
+
+    assert client.calls[0][1]["changes"] == []
+    assert "changes" not in answer["evidence"][0]
+
+
+def test_responder_pregunta_marca_las_evidencias_de_campos_cambiados(monkeypatch):
+    _question_client(
+        monkeypatch,
+        [
+            {"source": "entities", "field": "patient.mrn"},
+            {"source": "entities", "field": "procedures.0.desc"},
+            {"source": "entities", "field": "patient"},
+            {"source": "entities", "field": "hospital.name"},
+            {"source": "metadata", "field": "document_type"},
+        ],
+    )
+    result = _bill_result()
+    validated = _validated_bill()
+
+    answer = integraciones.responder_pregunta(
+        "¿Qué se ha corregido?", result, None, validated
+    )
+
+    mrn_change = {
+        "field": "patient.mrn",
+        "original": "1039485",
+        "validated": "MRN-1039485",
+    }
+    procedures_change = {
+        "field": "procedures",
+        "original": BILL["procedures"],
+        "validated": validated["procedures"],
+    }
+    mrn, procedure, patient, hospital, metadata = answer["evidence"]
+    assert mrn["value"] == "MRN-1039485"
+    assert mrn["changes"] == [mrn_change]
+    assert procedure["value"] == "Venipuncture"
+    assert procedure["changes"] == [procedures_change]
+    assert patient["changes"] == [mrn_change]
+    assert "changes" not in hospital
+    assert "changes" not in metadata

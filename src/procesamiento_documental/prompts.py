@@ -80,6 +80,13 @@ For example, if "additional_fields" contains \
 {"nombre del hospital": "Lilavati Hospital"}, answer \
 "¿De qué hospital es este documento?" with "Lilavati Hospital" and evidence \
 {"source": "additional_fields", "field": "nombre del hospital"}.
+The context may include "changes": the fields of "entities" that a person \
+corrected after the automatic extraction, each with the "original" value read by \
+the model and the "validated" value. "entities" already holds the validated \
+values: always answer with them. When your answer uses a field listed in \
+"changes", or a field inside one, also say that a person corrected it and what \
+the original value was. Never use "changes" as an evidence source: cite the \
+field in "entities".
 Only if the information is absent, null, or empty in both sources, return status \
 "missing".
 If the question is unrelated to the document, return status "out_of_scope".

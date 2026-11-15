@@ -159,24 +159,40 @@ def test_returning_to_a_document_shows_its_edited_tables(app):
     assert any("Validado por una persona" in item.value for item in app.success)
 
 
-def test_edited_json_is_shown_and_is_what_the_chat_receives(app, monkeypatch):
-    received = []
+@pytest.fixture
+def chat_calls(monkeypatch):
+    """Sustituye `responder_pregunta()` y guarda lo que recibe en cada llamada."""
+    calls = []
 
-    def answer(_question, result, _history):
-        received.append(result)
+    def answer(_question, result, _history, validated_entities):
+        calls.append({"result": result, "validated_entities": validated_entities})
         return {"status": "answered", "answer": "Sí.", "evidence": []}
 
     monkeypatch.setattr(
         "procesamiento_documental.integraciones.responder_pregunta", answer
     )
-    document = load_dataset()[0]
-    key = str(document.image_path.resolve())
+    return calls
+
+
+def _edited(document):
+    """El JSON del documento con un procedimiento borrado y otro añadido."""
     added = dict.fromkeys(document.ground_truth["procedures"][0])
     added["desc"] = "Procedimiento añadido"
-    edited = {
+    return {
         **document.ground_truth,
         "procedures": [*document.ground_truth["procedures"][1:], added],
     }
+
+
+def _ask(app):
+    app.get("chat_input")[0].set_value("¿Qué procedimientos hay?").run()
+    assert not app.exception
+
+
+def test_chat_uses_the_model_json_while_edits_are_not_validated(app, chat_calls):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    edited = _edited(document)
     app.session_state["document_results"] = {
         key: _processed(document, document.ground_truth)
     }
@@ -188,12 +204,103 @@ def test_edited_json_is_shown_and_is_what_the_chat_receives(app, monkeypatch):
 
     assert not app.exception
     assert json.loads(app.json[0].value) == edited
+    assert any("JSON extraído por el modelo" in item.value for item in app.caption)
 
-    app.get("chat_input")[0].set_value("¿Qué procedimientos hay?").run()
+    _ask(app)
+
+    assert chat_calls[0]["validated_entities"] is None
+    assert chat_calls[0]["result"]["entities"] == document.ground_truth
+
+
+def test_chat_uses_the_edited_json_once_it_is_validated(app, chat_calls):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    edited = _edited(document)
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_reviews"] = {
+        key: {"id": 1, "entities": edited, "validated": False}
+    }
+
+    app.run()
+    _button(app, "Marcar como validado").click().run()
 
     assert not app.exception
-    assert received[0]["entities"] == edited
-    assert received[0]["document_type"] == document.document_type
+    assert any("responde con el JSON validado" in item.value for item in app.caption)
+
+    _ask(app)
+
+    assert chat_calls[0]["validated_entities"] == edited
+    assert chat_calls[0]["result"]["entities"] == document.ground_truth
+
+
+def test_chat_keeps_the_last_validated_json_after_later_edits(app, chat_calls):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    validated = _edited(document)
+    edited_later = {**validated, "diagnosis": "Editado después de validar"}
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_reviews"] = {
+        key: {
+            "id": 1,
+            "entities": edited_later,
+            "validated": False,
+            "validated_entities": validated,
+        }
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert any("cambios posteriores sin validar" in item.value for item in app.caption)
+
+    _ask(app)
+
+    assert chat_calls[0]["validated_entities"] == validated
+
+
+def test_answer_shows_the_fields_corrected_by_a_person(app):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    change = {"field": "patient.mrn", "original": "1039485", "validated": "MRN-1"}
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["chat_histories"] = {
+        key: [
+            {
+                "role": "assistant",
+                "content": "El MRN es MRN-1.",
+                "evidence": [
+                    {
+                        "source": "entities",
+                        "field": "patient.mrn",
+                        "value": "MRN-1",
+                        "changes": [change],
+                    },
+                    {
+                        "source": "entities",
+                        "field": "patient",
+                        "value": {"mrn": "MRN-1"},
+                        "changes": [change],
+                    },
+                ],
+            }
+        ]
+    }
+
+    app.run()
+
+    assert not app.exception
+    corrections = [
+        item.value for item in app.caption if "Corregido por una persona" in item.value
+    ]
+    assert len(corrections) == 1
+    assert "`patient.mrn`" in corrections[0]
+    assert '"1039485"' in corrections[0]
 
 
 def test_failed_extraction_shows_its_stage_without_tables(app):
