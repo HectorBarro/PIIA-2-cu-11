@@ -32,7 +32,7 @@
 - **Cliente del modelo** (`src/`): la única pieza que habla con Groq. Monta la petición con la imagen, el prompt y el esquema; lee la clave y el modelo del entorno; gestiona los fallos de conexión y los reintentos.
 - **Prompts y esquemas** (`src/`): las categorías de clasificación (`bill`, `discharge_summary`) y el esquema JSON de las entidades, con los mismos campos que la verdad de referencia.
 - **Validación** (`src/`): comprueba que la respuesta es un JSON válido según el esquema y marca los campos ausentes.
-- **App Streamlit** (`src/app.py`): solo la interfaz. Carga y muestra la imagen, lanza el procesamiento, enseña los resultados en tablas editables, deja marcarlos como validados por una persona y responde preguntas sobre el documento. La conversión entre el JSON y las tablas y su validación viven en `src/`. La exportación a Excel, CSV y JSON está pendiente.
+- **App Streamlit** (`src/app.py`): solo la interfaz. Carga y muestra la imagen, lanza el procesamiento, enseña los resultados en tablas editables, deja marcarlos como validados por una persona, los exporta a Excel, CSV y JSON y responde preguntas sobre el documento. La conversión entre el JSON y las tablas, su validación y la generación de los ficheros exportados viven en `src/`.
 - **Evaluación** (`script/`): procesa el dataset con las mismas funciones de `src/`, compara con la verdad de referencia y guarda métricas y tiempos en `output/`.
 - **Referencias depuradas** (`data/processed/`): CSV utilizados para evaluar la extracción, vinculados a las imágenes de `data/raw/`.
 
