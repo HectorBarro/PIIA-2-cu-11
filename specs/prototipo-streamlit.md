@@ -1,6 +1,6 @@
 ---
 description: Conecta la interfaz existente de src/app.py con la tubería de src/ para procesar una imagen JPEG y mostrar el tipo, la validación y las entidades en tablas.
-state: Pendiente
+state: Hecha
 ---
 
 # Spec — Prototipo base en Streamlit

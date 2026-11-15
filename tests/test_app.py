@@ -159,6 +159,85 @@ def test_returning_to_a_document_shows_its_edited_tables(app):
     assert any("Validado por una persona" in item.value for item in app.success)
 
 
+def _export_buttons(app):
+    """Los botones de exportación del documento, por su etiqueta."""
+    labels = ("Descargar JSON", "Descargar CSV", "Descargar Excel")
+    buttons = {button.label: button for button in app.get("download_button")}
+    return [buttons[label] for label in labels]
+
+
+def test_valid_result_can_be_exported_in_three_formats(app):
+    document = load_dataset()[0]
+    app.session_state["document_results"] = {
+        str(document.image_path.resolve()): _processed(document, document.ground_truth)
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert not any(button.disabled for button in _export_buttons(app))
+
+
+def test_invalid_result_cannot_be_exported(app):
+    document = load_dataset()[0]
+    entities = {
+        **document.ground_truth,
+        "patient": {**document.ground_truth["patient"], "dob": "03/11/1978"},
+    }
+    app.session_state["document_results"] = {
+        str(document.image_path.resolve()): _processed(document, entities)
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert all(button.disabled for button in _export_buttons(app))
+
+
+def test_export_uses_the_edited_json_and_its_review_mark(app, monkeypatch):
+    exported = []
+
+    def to_json_bytes(source_file, document_type, entities, validated_by_human):
+        exported.append((source_file, document_type, entities, validated_by_human))
+        return b"{}"
+
+    monkeypatch.setattr(
+        "procesamiento_documental.exportacion.to_json_bytes", to_json_bytes
+    )
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    edited = {
+        **document.ground_truth,
+        "patient": {**document.ground_truth["patient"], "mrn": "MRN-CORREGIDO"},
+    }
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_reviews"] = {
+        key: {"id": 1, "entities": edited, "validated": False}
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert exported[-1] == (
+        document.image_path.name,
+        document.document_type,
+        edited,
+        False,
+    )
+
+    _button(app, "Marcar como validado").click().run()
+
+    assert not app.exception
+    assert exported[-1] == (
+        document.image_path.name,
+        document.document_type,
+        edited,
+        True,
+    )
+
+
 @pytest.fixture
 def chat_calls(monkeypatch):
     """Sustituye `responder_pregunta()` y guarda lo que recibe en cada llamada."""

@@ -10,6 +10,12 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from procesamiento_documental.cliente import ModelClient
+from procesamiento_documental.exportacion import (
+    export_file_name,
+    to_csv_bytes,
+    to_excel_bytes,
+    to_json_bytes,
+)
 from procesamiento_documental.ingesta import is_jpeg, load_dataset
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
@@ -46,6 +52,16 @@ TABLE_TITLES = {
     TABLE_PROCEDURES: "Procedimientos",
     TABLE_MEDICATIONS: "Medicamentos",
 }
+# Extensión, etiqueta del botón y tipo MIME de cada formato de exportación.
+EXPORT_FORMATS = (
+    ("json", "JSON", "application/json"),
+    ("csv", "CSV", "text/csv"),
+    (
+        "xlsx",
+        "Excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+)
 
 st.set_page_config(
     page_title="Procesamiento documental",
@@ -122,8 +138,8 @@ def _set_validated(document_key: str, validated: bool) -> None:
         review["validated_entities"] = review["entities"]
 
 
-def _show_review(document_key: str, result: dict) -> None:
-    """Tablas editables, su validación y la marca de revisión humana."""
+def _show_review(document_key: str, document_name: str, result: dict) -> None:
+    """Tablas editables, su validación, la marca de revisión y la exportación."""
     review = _review(document_key, result)
     document_type = result["document_type"]
     editor_key = f"editor:{review['id']}"
@@ -174,11 +190,35 @@ def _show_review(document_key: str, result: dict) -> None:
     else:
         review_column.caption("Corrige los errores para poder validarlo.")
 
+    st.markdown("##### Exportar")
+    # Se exporta el JSON editado, esté o no validado: el fichero JSON lo indica.
+    files = {}
+    if validation.is_valid:
+        files = {
+            "json": to_json_bytes(
+                document_name, document_type, validation.data, review["validated"]
+            ),
+            "csv": to_csv_bytes(validation.data),
+            "xlsx": to_excel_bytes(document_type, validation.data),
+        }
+    export_columns = st.columns(len(EXPORT_FORMATS))
+    for column, (extension, label, mime) in zip(
+        export_columns, EXPORT_FORMATS, strict=True
+    ):
+        column.download_button(
+            f"Descargar {label}",
+            files.get(extension, b""),
+            file_name=export_file_name(document_name, extension),
+            mime=mime,
+            disabled=not validation.is_valid,
+            width="stretch",
+        )
+
     with st.expander("JSON editado"):
         st.json(validation.data)
 
 
-def _show_result(document_key: str, result: dict) -> None:
+def _show_result(document_key: str, document_name: str, result: dict) -> None:
     """Muestra el resultado de un documento: tipo, revisión de tablas y llamadas."""
     if result.get("error"):
         stage = STAGE_LABELS.get(result.get("error_stage"), "proceso")
@@ -189,7 +229,7 @@ def _show_result(document_key: str, result: dict) -> None:
 
     validation = result.get("validation")
     if isinstance(result.get("entities"), dict):
-        _show_review(document_key, result)
+        _show_review(document_key, document_name, result)
     elif validation is not None:
         errors = "\n".join(f"- {error}" for error in validation.errors)
         st.warning(f"El JSON extraído no cumple el esquema:\n{errors}")
@@ -372,7 +412,7 @@ with document_tab:
         with extraction_column:
             st.markdown("#### Datos extraídos")
             if isinstance(current_result, dict):
-                _show_result(document_key, current_result)
+                _show_result(document_key, document_name, current_result)
             else:
                 st.info("Los resultados se mostrarán al procesar el documento.")
 

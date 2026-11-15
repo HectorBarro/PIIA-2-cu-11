@@ -1,6 +1,6 @@
 ---
 description: Edición y validación humana de las entidades en la app, y exportación del resultado a JSON, CSV y Excel.
-state: Pendiente
+state: Hecha
 ---
 
 # Spec — Edición, validación humana y exportación
