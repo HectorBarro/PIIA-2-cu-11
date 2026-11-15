@@ -126,7 +126,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Pendiente: falta la prueba manual con la API real |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Pendiente: hechas la edición y la validación humana; falta la exportación y la prueba manual con la API real |
 | [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Reducir la evaluación de la precisión a 24 documentos por la cuota y mostrar el último reporte en la app | 5 | Pendiente |
-| [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Pendiente: falta la prueba manual con la API real |
+| [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
 
 La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec; `consulta-documento.md` solo cubre lo que se añade sobre ellos.
 

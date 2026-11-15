@@ -1,6 +1,6 @@
 ---
 description: La consulta al documento responde con el último JSON validado por una persona y avisa cuando un dato de la respuesta no es el que extrajo el modelo.
-state: Pendiente
+state: Hecha
 ---
 
 # Spec — Consulta al documento con el JSON validado y sus cambios
