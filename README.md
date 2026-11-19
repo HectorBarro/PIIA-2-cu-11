@@ -75,7 +75,7 @@ La verdad de referencia original incluye campos que no aparecen en las imágenes
 
 - Python 3.11 o superior.
 - Streamlit para la interfaz ([ADR](decisions/interfaz-streamlit.md)).
-- API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida JSON con esquema. Es un modelo en *preview* en Groq y puede retirarse sin aviso. **Sin confirmar.** La primera prueba de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md) (11-11-2026, `PROMPT_VERSION` 1.0, `temperature=0`) no alcanza el umbral de JSON válidos:
+- API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo candidato: `qwen/qwen3.8-27b`, que acepta imágenes y salida en modo JSON. Es un modelo en *preview* en Groq y puede retirarse sin aviso. **Sin confirmar.** La primera prueba de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md) (11-11-2026, `PROMPT_VERSION` 1.0, `temperature=0`) no alcanza el umbral de JSON válidos:
 
   | Medida | Resultado | Umbral |
   |---|---|---|
@@ -155,15 +155,24 @@ Cada documento se procesa con **dos llamadas** consecutivas a Groq, con la misma
 1. **Clasificación:** el modelo devuelve `{"document_type": ...}` con `bill` o `discharge_summary`. Si la respuesta no es válida, no se hace la extracción.
 2. **Extracción:** con el esquema del tipo devuelto, el modelo devuelve las entidades en JSON. Cada tipo tiene su propio esquema, con campos distintos. Se mantienen todas las claves del esquema; los datos no visibles o ilegibles van como `null`.
 
-Las dos llamadas piden salida estructurada con `response_format` de tipo `json_schema` en modo estricto.
+Las dos llamadas, y las de consulta, piden a Groq `response_format={"type": "json_object"}`: Groq solo garantiza que la salida sea un objeto JSON, no que cumpla el esquema. Antes se pedía `json_schema` en modo estricto, pero Groq no lo aplicaba en estas peticiones: el modelo generaba libremente y Groq rechazaba con un 400 `json_validate_failed` lo que no cumplía el esquema (en la ejecución del 19-11-2026, 11 de 22 extracciones y 2 de 24 clasificaciones, una de ellas con un `document_type` fuera del `enum`, algo imposible con el modo estricto aplicado).
+
+Ahora el esquema se comprueba en `cliente.py`:
+
+1. El prompt de sistema muestra la estructura que debe tener la respuesta, generada desde el esquema con `schema_skeleton()`.
+2. `ModelClient.complete()` valida la respuesta con `jsonschema` contra el esquema de la llamada.
+3. Si no lo cumple, o Groq la rechaza con un 400 `json_validate_failed` por no ser JSON, le devuelve al modelo su respuesta y la lista de errores, y le pide que la corrija. Hace como máximo 3 llamadas en total (`MAX_FORMAT_ATTEMPTS`).
+4. Si la última respuesta sigue sin cumplir el esquema, se devuelve igualmente y la validación (`validate_extraction()`) la marca como inválida; si la última la rechazó Groq, la llamada falla con `ModelError`.
+
+El JSON nunca se repara en el código: no se rellenan claves ni se borran las que sobran.
 
 ### Código
 
 | Módulo | Qué hace |
 |---|---|
 | `ingesta.py` | `load_dataset()` lee los CSV de verdad de referencia limpia de `data/processed/` y enlaza cada fila con su imagen de `data/raw/`; falla ante la primera incoherencia. `sample_documents()` elige una muestra equilibrada por tipo con semilla fija. `image_to_data_url()` codifica imágenes JPEG o PNG para enviarlas a Groq, e `is_jpeg()` comprueba por el contenido que un fichero es un JPEG. |
-| `prompts.py` | Prompts, tipos documentales y esquema de clasificación. Construye los mensajes multimodales y el `response_format` de cada llamada. Desde `PROMPT_VERSION` 1.1, el prompt de extracción incluye un esqueleto JSON con todas las claves del esquema y el tipo esperado de cada una, generado con `schema_skeleton()`, porque con el esquema solo en `response_format` el modelo inventaba claves o devolvía `{}`. |
-| `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Cada respuesta incluye latencia, tokens e intentos. Reintenta los 429, los fallos de conexión y los 5xx, hasta 5 veces; cualquier otro fallo lanza `ModelError`, que guarda el texto rechazado si Groq lo envía (`failed_generation`). |
+| `prompts.py` | Prompts, tipos documentales y esquemas de respuesta de clasificación y consulta. Cada `build_*_request()` devuelve los mensajes multimodales y el esquema con el que se valida la respuesta. `with_structure()` añade al prompt de sistema un esqueleto JSON con todas las claves del esquema y el tipo o los valores permitidos de cada una, generado con `schema_skeleton()`; `build_format_retry_prompt()` redacta el mensaje que pide al modelo corregir su respuesta. `PROMPT_VERSION` 1.1 añadió el esqueleto a la extracción; 1.2 lo extiende a las consultas y al campo adicional y deja de pedir `json_schema` a Groq. |
+| `cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; `classify()` devuelve el tipo validado y `extract()` el JSON en bruto. Pide `json_object`, valida cada respuesta con `jsonschema` y, si no cumple el esquema, pide al modelo que la corrija, hasta 3 llamadas (ver «Cómo funciona el procesamiento»). Cada respuesta incluye latencia y tokens, sumados entre esas llamadas, e intentos, que cuentan todas las llamadas hechas. Reintenta con espera los 429, los fallos de conexión y los 5xx, hasta 5 veces por llamada; cualquier otro fallo lanza `ModelError`, que guarda el último texto rechazado si Groq lo envía (`failed_generation`). |
 | `validacion.py` | `validate_extraction()` comprueba el JSON de extracción contra el esquema de su tipo, formatos incluidos, y lista las rutas de los campos ausentes (`null` o lista vacía). Solo informa: no corrige el JSON, y una respuesta mala del modelo no lanza excepciones. |
 | `pipeline.py` | `process_document()` encadena la clasificación, la extracción y la validación de una imagen y devuelve un `DocumentResult`. Ningún fallo del modelo sale como excepción: queda anotado con su etapa (`classification` o `extraction`). |
 | `metricas.py` | `compare_extraction()` compara una extracción con su verdad de referencia y cuenta los campos evaluables, los correctos y los ausentes. |
@@ -198,7 +207,7 @@ python script/evaluar_metricas.py --precio-entrada <USD/M> --precio-salida <USD/
 
 Procesa 12 facturas y 12 informes de alta (muestra fija, semilla 42); `--per-type N` cambia el número de cada tipo. Llama a Groq una sola vez por documento. Con ese mismo resultado guarda dos ficheros en `output/`, con una fila por documento cada uno:
 
-- `prueba_modelo_<AAAAMMDD-HHMM>.csv`: tipo predicho, validez del JSON, latencia de cada llamada, tokens, reintentos, campos ausentes y el texto en bruto de la extracción.
+- `prueba_modelo_<AAAAMMDD-HHMM>.csv`: tipo predicho, validez del JSON, latencia de cada llamada, tokens, intentos (incluidas las llamadas que piden corregir el formato), campos ausentes y el texto en bruto de la extracción.
 - `metricas_<AAAAMMDD-HHMMSS-ffffff>.csv`: clasificación, validez del JSON, conteos de campos frente a la referencia, errores y tiempo total. No guarda los valores de referencia ni los extraídos.
 
 Al terminar imprime el resumen de las métricas y el de la prueba: acierto en clasificación, JSON válidos, latencia, errores por etapa, coste estimado y el veredicto sobre el modelo. Los precios, en USD por millón de tokens, son opcionales y van juntos: dependen del modelo y Groq los cambia. Sin ellos no se calcula el coste.
