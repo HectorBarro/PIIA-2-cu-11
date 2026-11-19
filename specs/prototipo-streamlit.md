@@ -6,7 +6,7 @@ state: Hecha
 # Spec — Prototipo base en Streamlit
 
 ## Qué construir
-`src/app.py` ya tiene la interfaz, pero sin backend: `procesar_documento()` lanza `IntegracionPendienteError`. Esta spec la conecta con la tubería de `specs/prueba-modelo-groq.md` y ajusta lo que ya existe. No se crea otra app.
+`src/app.py` ya tiene la interfaz, pero sin backend: `procesar_documento()` lanza `IntegracionPendienteError`. Esta spec la conecta con la tubería de `specs/evaluacion-metricas.md` y ajusta lo que ya existe. No se crea otra app.
 
 ### Conexión con el backend
 `procesar_documento()` de `src/procesamiento_documental/integraciones.py` sigue siendo el único punto de entrada de la app, con esta firma:
