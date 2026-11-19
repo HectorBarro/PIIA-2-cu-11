@@ -26,6 +26,14 @@ def _button(app, label):
     return next(button for button in app.button if button.label == label)
 
 
+def test_dataset_image_selector_does_not_require_a_document_type_choice(app):
+    app.run()
+
+    assert not app.exception
+    assert [selector.label for selector in app.selectbox] == ["Selecciona una imagen"]
+    assert len(app.selectbox[0].options) == len(load_dataset())
+
+
 def test_chat_requires_a_processed_document(app):
     app.run()
 

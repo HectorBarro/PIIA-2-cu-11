@@ -328,15 +328,13 @@ with st.sidebar:
                 "Puedes subir documentos propios."
             )
         else:
-            category = st.selectbox(
-                "Tipo de documento",
-                tuple(DOCUMENT_TYPE_LABELS),
-                format_func=_format_document_type,
-            )
+            image_options = [
+                path for paths in dataset_documents.values() for path in paths
+            ]
             selected_path = Path(
                 st.selectbox(
                     "Selecciona una imagen",
-                    dataset_documents[category],
+                    image_options,
                     format_func=lambda path: Path(path).name,
                 )
             )
