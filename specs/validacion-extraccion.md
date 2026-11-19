@@ -30,7 +30,7 @@ Recibe el texto en bruto que devuelve `ModelClient.extract()` (`ModelResponse.co
 Cada mensaje de `errors` empieza por la ruta del campo, con la misma notación que `missing_fields`, seguida de `: ` y el motivo (`financials.total_charges: '1508' is not of type 'number'`). Si falta o sobra una clave, la ruta es la de esa clave (`insurance`, `notes`), no la del objeto que la contiene. Si el texto no es JSON o no es un objeto, el mensaje no lleva ruta.
 
 ## Por qué
-`ARCHITECTURE.md` prevé un componente de validación y todavía no existe. Las primeras pruebas mostraron que el modo `json_schema` estricto de Groq no basta: el modelo genera salidas degeneradas, y una respuesta no debe darse por buena solo por haber pedido salida estructurada. Además, tres piezas necesitan la misma definición de «JSON válido» y de «campo ausente»: el script de `specs/prueba-modelo-groq.md`, la app de `specs/prototipo-streamlit.md` y la evaluación.
+`ARCHITECTURE.md` prevé un componente de validación y todavía no existe. Las primeras pruebas mostraron que el modo `json_schema` estricto de Groq no basta: el modelo genera salidas degeneradas, y una respuesta no debe darse por buena solo por haber pedido salida estructurada. Además, tres piezas necesitan la misma definición de «JSON válido» y de «campo ausente»: el script de `specs/evaluacion-metricas.md`, la app de `specs/prototipo-streamlit.md` y la evaluación.
 
 ## Restricciones
 - Aplica `decisions/esquemas-extraccion-documental.md`: todas las claves obligatorias, `null` si no hay dato y ninguna propiedad adicional. Una respuesta con propiedades no definidas es inválida.

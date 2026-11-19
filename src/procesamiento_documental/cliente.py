@@ -9,6 +9,7 @@ from typing import Final
 
 import groq
 import httpx
+from jsonschema import Draft202012Validator, FormatChecker
 
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
@@ -18,6 +19,7 @@ from procesamiento_documental.prompts import (
     build_batch_question_request,
     build_classification_request,
     build_extraction_request,
+    build_format_retry_prompt,
     build_question_request,
 )
 
@@ -40,13 +42,22 @@ RETRYABLE_ERRORS: Final = (
     groq.APIConnectionError,
     groq.InternalServerError,
 )
+# Groq solo garantiza que la salida sea JSON; el esquema se valida en `complete`.
+JSON_OBJECT_FORMAT: Final = {"type": "json_object"}
+JSON_VALIDATE_FAILED: Final = "json_validate_failed"
+# Llamadas por petición, contando las que piden corregir el formato.
+MAX_FORMAT_ATTEMPTS: Final = 3
+# Límites del mensaje de corrección, para no reenviar salidas degeneradas enteras.
+MAX_FEEDBACK_ERRORS: Final = 10
+MAX_ECHOED_ANSWER_CHARS: Final = 4000
 
 
 class ModelError(RuntimeError):
     """La llamada al modelo falló o devolvió una respuesta inutilizable.
 
-    `failed_generation` es el texto que Groq rechazó en un 400 `json_validate_failed`,
-    si lo envía. `attempts` son las llamadas hechas hasta el fallo.
+    `failed_generation` es el último texto que Groq rechazó en un 400
+    `json_validate_failed`, si lo envía. `attempts` son las llamadas hechas hasta el
+    fallo, incluidas las que pedían corregir el formato.
     """
 
     def __init__(
@@ -67,7 +78,10 @@ class ModelError(RuntimeError):
 class ModelResponse:
     """Texto devuelto por el modelo y datos de la llamada para la evaluación.
 
-    `latency_s` mide solo el intento que tuvo éxito, sin los fallidos ni las esperas.
+    Si hubo que pedir al modelo que corrigiera su respuesta, `content` es la última,
+    y `latency_s` y los tokens suman todas las llamadas que obtuvieron respuesta.
+    `latency_s` no cuenta los errores transitorios ni las esperas. `attempts` cuenta
+    todas las llamadas hechas, también las que fallaron.
     """
 
     content: str
@@ -75,6 +89,22 @@ class ModelResponse:
     input_tokens: int
     output_tokens: int
     attempts: int
+
+
+@dataclass(frozen=True)
+class _Call:
+    """Resultado de una llamada a Groq, ya superados los errores transitorios.
+
+    `rejection` es el 400 `json_validate_failed` si Groq rechazó la salida; entonces
+    `content` es el texto rechazado (`failed_generation`) y no hay tokens.
+    """
+
+    content: str
+    latency_s: float
+    input_tokens: int
+    output_tokens: int
+    attempts: int
+    rejection: groq.APIError | None = None
 
 
 class ModelClient:
@@ -86,10 +116,12 @@ class ModelClient:
         model: str,
         *,
         max_attempts: int = MAX_ATTEMPTS,
+        max_format_attempts: int = MAX_FORMAT_ATTEMPTS,
         http_client: httpx.Client | None = None,
     ) -> None:
         self.model = model
         self._max_attempts = max_attempts
+        self._max_format_attempts = max_format_attempts
         # Sin reintentos del SDK: los hace `complete` para medir bien la latencia.
         self._client = groq.Groq(
             api_key=api_key, max_retries=0, http_client=http_client
@@ -109,15 +141,78 @@ class ModelClient:
             raise RuntimeError("Falta configurar la variable de entorno GROQ_MODEL.")
         return cls(api_key, model, **kwargs)
 
-    def complete(self, messages: list[dict], response_format: dict) -> ModelResponse:
-        """Hace una llamada y reintenta los errores transitorios con espera."""
+    def complete(self, messages: list[dict], schema: dict) -> ModelResponse:
+        """Pide un objeto JSON, lo valida con `schema` y, si falla, pide corregirlo.
+
+        Groq solo garantiza que la salida sea JSON (`json_object`); el esquema se
+        comprueba aquí. Si la respuesta no lo cumple, o Groq la rechaza con un 400
+        `json_validate_failed` por no ser JSON, se le devuelven al modelo su
+        respuesta y los errores, hasta `max_format_attempts` llamadas. Si la última
+        sigue sin cumplir el esquema, se devuelve igualmente: quien llama la valida
+        y decide. Si la última la rechazó Groq, lanza `ModelError`.
+        """
+        if self._max_format_attempts < 1:
+            raise ValueError("max_format_attempts debe ser al menos 1.")
+        validator = Draft202012Validator(schema, format_checker=FormatChecker())
+        conversation = list(messages)
+        calls = latency_s = input_tokens = output_tokens = 0
+        for format_attempt in range(1, self._max_format_attempts + 1):
+            call = self._call(conversation, calls)
+            calls += call.attempts
+            latency_s += call.latency_s
+            input_tokens += call.input_tokens
+            output_tokens += call.output_tokens
+
+            errors = (
+                ["The answer is not valid JSON."]
+                if call.rejection is not None
+                else schema_errors(validator, call.content)
+            )
+            last = format_attempt == self._max_format_attempts
+            if call.rejection is not None and last:
+                raise ModelError(
+                    f"Error de la API de Groq tras {calls} llamada(s): "
+                    f"{call.rejection}",
+                    failed_generation=call.content or None,
+                    attempts=calls,
+                    kind="api",
+                ) from call.rejection
+            if not errors or last:
+                return ModelResponse(
+                    content=call.content,
+                    latency_s=latency_s,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    attempts=calls,
+                )
+            if call.content:
+                conversation.append(
+                    {
+                        "role": "assistant",
+                        "content": call.content[:MAX_ECHOED_ANSWER_CHARS],
+                    }
+                )
+            conversation.append(
+                {
+                    "role": "user",
+                    "content": build_format_retry_prompt(errors[:MAX_FEEDBACK_ERRORS]),
+                }
+            )
+        raise AssertionError("unreachable")
+
+    def _call(self, messages: list[dict], previous_calls: int) -> "_Call":
+        """Una llamada a Groq; reintenta con espera los errores transitorios.
+
+        Un 400 `json_validate_failed` no lanza: vuelve como `rejection`, con el texto
+        rechazado en `content`, para que `complete()` pida corregirlo.
+        """
         for attempt in range(1, self._max_attempts + 1):
             start = time.perf_counter()
             try:
                 response = self._client.chat.completions.create(
                     model=self.model,
                     messages=messages,
-                    response_format=response_format,
+                    response_format=JSON_OBJECT_FORMAT,
                     temperature=TEMPERATURE,
                 )
             except RETRYABLE_ERRORS as error:
@@ -125,7 +220,7 @@ class ModelClient:
                 if attempt == self._max_attempts or wait_s is None:
                     raise ModelError(
                         f"Groq falló tras {attempt} intento(s): {error}",
-                        attempts=attempt,
+                        attempts=previous_calls + attempt,
                         kind=(
                             "cuota"
                             if isinstance(error, groq.RateLimitError)
@@ -137,18 +232,29 @@ class ModelClient:
                 time.sleep(wait_s)
                 continue
             except groq.APIError as error:
+                if _error_code(error) == JSON_VALIDATE_FAILED:
+                    return _Call(
+                        content=_failed_generation(error) or "",
+                        latency_s=time.perf_counter() - start,
+                        input_tokens=0,
+                        output_tokens=0,
+                        attempts=attempt,
+                        rejection=error,
+                    )
                 raise ModelError(
                     f"Error de la API de Groq: {error}",
                     failed_generation=_failed_generation(error),
-                    attempts=attempt,
+                    attempts=previous_calls + attempt,
                     kind="api",
                 ) from error
             latency_s = time.perf_counter() - start
 
             if not response.choices or response.choices[0].message.content is None:
-                raise ModelError("Groq no devolvió contenido.", attempts=attempt)
+                raise ModelError(
+                    "Groq no devolvió contenido.", attempts=previous_calls + attempt
+                )
             usage = response.usage
-            return ModelResponse(
+            return _Call(
                 content=response.choices[0].message.content,
                 latency_s=latency_s,
                 input_tokens=usage.prompt_tokens if usage else 0,
@@ -159,16 +265,16 @@ class ModelClient:
 
     def classify(self, image_data_url: str) -> tuple[str, ModelResponse]:
         """Clasifica la imagen; devuelve el tipo documental y la respuesta."""
-        messages, response_format = build_classification_request(image_data_url)
-        response = self.complete(messages, response_format)
+        messages, schema = build_classification_request(image_data_url)
+        response = self.complete(messages, schema)
         return parse_classification(response.content), response
 
     def extract(self, document_type: str, image_data_url: str) -> ModelResponse:
         """Extrae las entidades con el esquema del tipo; devuelve el JSON en bruto."""
-        messages, response_format = build_extraction_request(
+        messages, schema = build_extraction_request(
             document_type, image_data_url, load_extraction_schema(document_type)
         )
-        return self.complete(messages, response_format)
+        return self.complete(messages, schema)
 
     def answer_question(
         self,
@@ -177,24 +283,24 @@ class ModelClient:
         history: list[dict[str, object]] | None = None,
     ) -> ModelResponse:
         """Responde usando el contexto JSON, sin enviar la imagen al modelo."""
-        messages, response_format = build_question_request(context, question, history)
-        return self.complete(messages, response_format)
+        messages, schema = build_question_request(context, question, history)
+        return self.complete(messages, schema)
 
     def answer_questions(
         self, context: dict[str, object], questions: list[dict[str, str]]
     ) -> ModelResponse:
         """Responde varias preguntas sobre el mismo contexto en una petición."""
-        messages, response_format = build_batch_question_request(context, questions)
-        return self.complete(messages, response_format)
+        messages, schema = build_batch_question_request(context, questions)
+        return self.complete(messages, schema)
 
     def extract_additional_field(
         self, document_type: str, image_data_url: str, field_name: str
     ) -> ModelResponse:
         """Busca en la imagen un campo adicional solicitado por el usuario."""
-        messages, response_format = build_additional_field_request(
+        messages, schema = build_additional_field_request(
             document_type, image_data_url, field_name
         )
-        return self.complete(messages, response_format)
+        return self.complete(messages, schema)
 
 
 def load_extraction_schema(document_type: str) -> dict:
@@ -220,6 +326,36 @@ def parse_classification(content: str) -> str:
             f"{', '.join(DOCUMENT_TYPES)}."
         )
     return result["document_type"]
+
+
+def schema_errors(validator: Draft202012Validator, content: str) -> list[str]:
+    """Errores de `content` frente al esquema, como `ruta: motivo`; vacía si es válido.
+
+    Son los que se devuelven al modelo para que corrija su respuesta.
+    """
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return ["The answer is not valid JSON."]
+    except RecursionError:
+        return ["The answer has too many nesting levels."]
+    if not isinstance(data, dict):
+        return ["The answer is not a JSON object."]
+    try:
+        return [
+            f"{error.json_path}: {error.message}"
+            for error in validator.iter_errors(data)
+        ]
+    except RecursionError:
+        return ["The answer has too many nesting levels."]
+
+
+def _error_code(error: groq.APIError) -> str | None:
+    """Código de error de Groq (`json_validate_failed`, por ejemplo), si viene."""
+    body = error.body
+    details = body.get("error") if isinstance(body, dict) else None
+    code = details.get("code") if isinstance(details, dict) else None
+    return code if isinstance(code, str) else None
 
 
 def _failed_generation(error: groq.APIError) -> str | None:

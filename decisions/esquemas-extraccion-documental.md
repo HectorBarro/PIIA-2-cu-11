@@ -96,5 +96,5 @@ comprobarse con revisión humana.
 
 - [`src/Hospital_Bill.json`](../src/Hospital_Bill.json)
 - [`src/Discharge_Summary.json`](../src/Discharge_Summary.json)
-- [`specs/prueba-modelo-groq.md`](../specs/prueba-modelo-groq.md)
+- [`specs/evaluacion-metricas.md`](../specs/evaluacion-metricas.md)
 - [`Notebooks/limpieza_datos.ipynb`](../Notebooks/limpieza_datos.ipynb)

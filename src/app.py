@@ -24,6 +24,7 @@ from procesamiento_documental.integraciones import (
     procesar_documento,
     responder_pregunta,
 )
+from procesamiento_documental.metricas import load_latest_metrics, summarize_metrics
 from procesamiento_documental.pipeline import STAGE_CLASSIFICATION, STAGE_EXTRACTION
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
@@ -37,7 +38,11 @@ from procesamiento_documental.tablas import (
     validate_tables,
 )
 
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+OUTPUT_DIR = PROJECT_ROOT / "output"
+EVALUATION_COMMAND = "python script/evaluar_metricas.py"
+
+load_dotenv(PROJECT_ROOT / ".env")
 
 DOCUMENT_TYPE_LABELS = {
     DOCUMENT_TYPE_BILL: "Factura médica",
@@ -256,6 +261,62 @@ def _show_result(document_key: str, document_name: str, result: dict) -> None:
     if extraction is not None:
         with st.expander("JSON en bruto del modelo"):
             st.code(extraction.content, language="json")
+
+
+def _ratio(numerator: int, denominator: int) -> str:
+    if not denominator:
+        return "—"
+    return f"{numerator}/{denominator} ({numerator / denominator:.1%})"
+
+
+def _show_latest_evaluation() -> None:
+    """Muestra el último `metricas_*.csv` de `output/`, sin llamar a Groq."""
+    st.markdown("#### Última evaluación")
+    try:
+        report = load_latest_metrics(OUTPUT_DIR)
+    except ValueError as error:
+        st.error(str(error))
+        return
+    if report is None:
+        st.info(
+            "Todavía no hay ninguna evaluación guardada. Ejecútala desde la raíz "
+            f"del proyecto con `{EVALUATION_COMMAND}`."
+        )
+        return
+
+    summary = summarize_metrics(report.rows)
+    st.caption(
+        f"{report.created_at:%d-%m-%Y %H:%M} · `{report.path.name}` · "
+        f"{summary.documents} documentos"
+    )
+    columns = st.columns(3)
+    columns[0].metric(
+        "Acierto de clasificación",
+        _ratio(summary.correct_classifications, summary.classified),
+    )
+    columns[1].metric(
+        "Campos correctos", _ratio(summary.correct_fields, summary.total_fields)
+    )
+    columns[2].metric(
+        "Documentos completos",
+        _ratio(summary.complete_documents, summary.extracted),
+    )
+    columns = st.columns(3)
+    columns[0].metric("JSON inválidos", summary.invalid_json)
+    columns[1].metric("Fallos de API", summary.api_failures)
+    columns[2].metric(
+        "Tiempo medio",
+        f"{summary.mean_seconds:.2f} s" if summary.mean_seconds is not None else "—",
+    )
+    if summary.failures_by_kind:
+        failures = ", ".join(
+            f"{kind}: {count}"
+            for kind, count in sorted(summary.failures_by_kind.items())
+        )
+        st.caption(f"Fallos por tipo: {failures}")
+    else:
+        st.caption("Fallos por tipo: ninguno")
+    st.dataframe(pd.DataFrame(report.rows), hide_index=True, width="stretch")
 
 
 def _report_row(
@@ -695,3 +756,5 @@ with report_tab:
             file_name="reporte_metricas_documentos.csv",
             mime="text/csv",
         )
+
+    _show_latest_evaluation()
