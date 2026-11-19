@@ -72,12 +72,12 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .stApp { background-color: #f5f7f8; }
-    [data-testid="stSidebar"] { background-color: #eef3f2; }
+    .stApp { background-color: #0e1117; }
+    [data-testid="stSidebar"] { background-color: #161b22; }
     .block-container { padding-top: 2rem; }
     div[data-testid="stMetric"] {
-        background: white;
-        border: 1px solid #e3e9e8;
+        background: #1c232d;
+        border: 1px solid #303a46;
         border-radius: 12px;
         padding: 14px 16px;
     }
