@@ -82,6 +82,10 @@ def test_rejected_extraction_returns_error_without_raising():
     assert result.error_stage == STAGE_EXTRACTION
     assert "json_validate_failed" in result.error
     assert result.failed_generation == '{"hospital:name": "Lila'
+    assert (result.error_status_code, result.error_code) == (
+        400,
+        "json_validate_failed",
+    )
     assert result.document_type == DOCUMENT_TYPE_BILL
     assert result.classification.content == BILL_CLASSIFICATION
     assert result.extraction is None
