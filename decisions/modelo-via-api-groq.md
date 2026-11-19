@@ -6,7 +6,7 @@ state: Aceptado
 # ADR — Inferencia con la API de Groq
 
 ## Decisión
-La clasificación, la extracción de entidades y las preguntas sobre el documento se resuelven llamando a la API de Groq. El nombre del modelo se lee de la variable de entorno `GROQ_MODEL` y la clave de `GROQ_API_KEY`. Este ADR no fija el modelo: el candidato está en `README.md` y se confirma con `specs/prueba-modelo-groq.md`.
+La clasificación, la extracción de entidades y las preguntas sobre el documento se resuelven llamando a la API de Groq. El nombre del modelo se lee de la variable de entorno `GROQ_MODEL` y la clave de `GROQ_API_KEY`. Este ADR no fija el modelo: el candidato está en `README.md` y se confirma con `specs/evaluacion-metricas.md`.
 
 ## Motivación
 SDG indicó Groq como servicio de inferencia. No requiere GPU propia, y Groq ofrece modelos multimodales con salida JSON ajustada a un esquema. Sus modelos con visión están en *preview* y pueden retirarse, por eso el modelo se cambia sin tocar el código.

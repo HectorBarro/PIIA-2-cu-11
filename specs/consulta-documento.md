@@ -62,7 +62,7 @@ Las listas se comparan enteras porque borrar o añadir una fila desplaza las dem
 - Aplica `decisions/esquemas-extraccion-documental.md`: `entity_changes()` no conoce los campos de ningún tipo documental; trabaja sobre cualquier par de objetos JSON.
 - Las preguntas siguen sin enviar la imagen a Groq, y cada pregunta sigue siendo una sola llamada.
 - Lo que se valida cumple siempre el esquema, porque el botón solo se activa con un JSON válido. No se añade otra validación.
-- `PROMPT_VERSION` no cambia: identifica los prompts de clasificación y extracción que mide `script/prueba_modelo.py`.
+- `PROMPT_VERSION` no cambia: identifica los prompts de clasificación y extracción que mide `script/evaluar_metricas.py`.
 - No cambian `procesar_documento()`, `extraer_campo_adicional()`, `responder_preguntas()`, `QUESTION_SYSTEM_PROMPT` ni `QUESTION_RESPONSE_SCHEMA`. Las consultas por lotes de `responder_preguntas()` siguen usando el JSON del modelo: la app no las usa.
 - Queda fuera: la exportación, editar o borrar campos adicionales, guardar más versiones que la del modelo y la última validada, reescribir las respuestas anteriores del historial y comparar con la verdad de referencia.
 
