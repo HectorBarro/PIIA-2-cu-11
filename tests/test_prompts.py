@@ -1,18 +1,23 @@
 """Pruebas de la construcción de las peticiones de clasificación y extracción."""
 
+import json
+
 import pytest
 
+from procesamiento_documental.cliente import load_extraction_schema
 from procesamiento_documental.prompts import (
     ADDITIONAL_FIELD_RESPONSE_SCHEMA,
     BATCH_QUESTION_RESPONSE_SCHEMA,
     CLASSIFICATION_SCHEMA,
     DOCUMENT_TYPES,
+    EXTRACTION_SYSTEM_PROMPT,
     QUESTION_RESPONSE_SCHEMA,
     build_additional_field_request,
     build_batch_question_request,
     build_classification_request,
     build_extraction_request,
     build_question_request,
+    schema_skeleton,
 )
 
 IMAGE_URL = "data:image/jpeg;base64,AAAA"
@@ -132,3 +137,67 @@ def test_additional_field_request_includes_image_and_strict_response_schema():
 def test_additional_field_request_rejects_unknown_document_type():
     with pytest.raises(ValueError):
         build_additional_field_request("invoice", IMAGE_URL, "room number")
+
+
+def _schema_keys(schema: dict, prefix: str = "") -> set[str]:
+    """Rutas de todas las claves de un esquema; `[]` marca el elemento de una lista."""
+    keys = set()
+    for key, value in schema.get("properties", {}).items():
+        path = f"{prefix}.{key}" if prefix else key
+        keys.add(path)
+        keys |= _schema_keys(value, path)
+        if "items" in value:
+            keys |= _schema_keys(value["items"], f"{path}[]")
+    return keys
+
+
+def _skeleton_keys(skeleton: object, prefix: str = "") -> set[str]:
+    keys = set()
+    if isinstance(skeleton, dict):
+        for key, value in skeleton.items():
+            path = f"{prefix}.{key}" if prefix else key
+            keys.add(path)
+            keys |= _skeleton_keys(value, path)
+    elif isinstance(skeleton, list):
+        keys |= _skeleton_keys(skeleton[0], f"{prefix}[]")
+    return keys
+
+
+@pytest.mark.parametrize("document_type", DOCUMENT_TYPES)
+def test_skeleton_has_exactly_the_keys_of_the_schema(document_type):
+    schema = load_extraction_schema(document_type)
+
+    assert _skeleton_keys(schema_skeleton(schema)) == _schema_keys(schema)
+
+
+def test_skeleton_marks_types_dates_and_list_items():
+    schema = {
+        "type": "object",
+        "properties": {
+            "dob": {"type": ["string", "null"], "format": "date"},
+            "price": {"type": ["number", "null"]},
+            "items": {
+                "type": ["array", "null"],
+                "items": {"type": ["string", "null"]},
+            },
+        },
+    }
+
+    assert schema_skeleton(schema) == {
+        "dob": "YYYY-MM-DD|null",
+        "price": "number|null",
+        "items": ["string|null"],
+    }
+
+
+@pytest.mark.parametrize("document_type", DOCUMENT_TYPES)
+def test_extraction_prompt_shows_the_schema_structure(document_type):
+    schema = load_extraction_schema(document_type)
+
+    messages, _ = build_extraction_request(document_type, IMAGE_URL, schema)
+
+    system_prompt = messages[0]["content"]
+    assert system_prompt.startswith(EXTRACTION_SYSTEM_PROMPT)
+    skeleton = json.dumps(schema_skeleton(schema), indent=2, ensure_ascii=False)
+    assert system_prompt.endswith(skeleton)
+    assert "no other keys" in system_prompt
