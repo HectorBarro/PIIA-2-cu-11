@@ -46,7 +46,9 @@ class ModelError(RuntimeError):
     """La llamada al modelo falló o devolvió una respuesta inutilizable.
 
     `failed_generation` es el texto que Groq rechazó en un 400 `json_validate_failed`,
-    si lo envía. `attempts` son las llamadas hechas hasta el fallo.
+    si lo envía. `attempts` son las llamadas hechas hasta el fallo. `status_code` es
+    el código HTTP de la respuesta de Groq y `error_code`, el código de error de su
+    cuerpo (`json_validate_failed`, `model_not_found`…), si los hay.
     """
 
     def __init__(
@@ -56,11 +58,15 @@ class ModelError(RuntimeError):
         failed_generation: str | None = None,
         attempts: int = 1,
         kind: str = "respuesta",
+        status_code: int | None = None,
+        error_code: str | None = None,
     ) -> None:
         super().__init__(message)
         self.failed_generation = failed_generation
         self.attempts = attempts
         self.kind = kind
+        self.status_code = status_code
+        self.error_code = error_code
 
 
 @dataclass(frozen=True)
@@ -133,6 +139,8 @@ class ModelClient:
                             if isinstance(error, groq.APIConnectionError)
                             else "api"
                         ),
+                        status_code=_status_code(error),
+                        error_code=_error_code(error),
                     ) from error
                 time.sleep(wait_s)
                 continue
@@ -142,6 +150,8 @@ class ModelClient:
                     failed_generation=_failed_generation(error),
                     attempts=attempt,
                     kind="api",
+                    status_code=_status_code(error),
+                    error_code=_error_code(error),
                 ) from error
             latency_s = time.perf_counter() - start
 
@@ -222,12 +232,27 @@ def parse_classification(content: str) -> str:
     return result["document_type"]
 
 
-def _failed_generation(error: groq.APIError) -> str | None:
-    """Texto rechazado que Groq adjunta al cuerpo de un 400 `json_validate_failed`."""
+def _error_detail(error: groq.APIError, key: str) -> str | None:
+    """Valor de texto `key` del objeto `error` del cuerpo de una respuesta de Groq."""
     body = error.body
     details = body.get("error") if isinstance(body, dict) else None
-    text = details.get("failed_generation") if isinstance(details, dict) else None
-    return text if isinstance(text, str) else None
+    value = details.get(key) if isinstance(details, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def _failed_generation(error: groq.APIError) -> str | None:
+    """Texto rechazado que Groq adjunta al cuerpo de un 400 `json_validate_failed`."""
+    return _error_detail(error, "failed_generation")
+
+
+def _error_code(error: groq.APIError) -> str | None:
+    """Código de error de Groq (`json_validate_failed`, `model_not_found`…)."""
+    return _error_detail(error, "code")
+
+
+def _status_code(error: groq.APIError) -> int | None:
+    """Código HTTP de la respuesta de Groq, o `None` si no llegó a haberla."""
+    return error.status_code if isinstance(error, groq.APIStatusError) else None
 
 
 def _retry_wait(error: groq.APIError, attempt: int) -> float | None:

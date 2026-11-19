@@ -160,6 +160,32 @@ def test_bad_request_is_not_retried(sleeps):
     assert len(requests) == 1
 
 
+def test_api_error_keeps_status_and_groq_error_code(sleeps):
+    rejection = httpx.Response(
+        400,
+        json={"error": {"message": "simulated", "code": "json_validate_failed"}},
+    )
+    client = _client([rejection], [])
+
+    with pytest.raises(ModelError) as raised:
+        client.classify(IMAGE_URL)
+
+    assert (raised.value.status_code, raised.value.error_code) == (
+        400,
+        "json_validate_failed",
+    )
+
+
+def test_rate_limit_error_keeps_its_status(sleeps):
+    client = _client([_error(429, {"retry-after": "3600"})], [])
+
+    with pytest.raises(ModelError) as raised:
+        client.classify(IMAGE_URL)
+
+    assert (raised.value.kind, raised.value.status_code) == ("cuota", 429)
+    assert raised.value.error_code is None
+
+
 def test_connection_error_is_retried(sleeps):
     attempts = []
 

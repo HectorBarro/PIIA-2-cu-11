@@ -24,6 +24,11 @@ from procesamiento_documental.integraciones import (
     procesar_documento,
     responder_pregunta,
 )
+from procesamiento_documental.mensajes import (
+    IMAGE_ERROR_MESSAGE,
+    UserMessage,
+    model_error_message,
+)
 from procesamiento_documental.pipeline import STAGE_CLASSIFICATION, STAGE_EXTRACTION
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
@@ -47,6 +52,8 @@ STAGE_LABELS = {
     STAGE_CLASSIFICATION: "clasificación",
     STAGE_EXTRACTION: "extracción",
 }
+# Mensaje para un fallo que no viene del modelo: un error del propio código.
+UNEXPECTED_ERROR_MESSAGE = model_error_message(None)
 TABLE_TITLES = {
     TABLE_FIELDS: "Campos",
     TABLE_PROCEDURES: "Procedimientos",
@@ -218,11 +225,20 @@ def _show_review(document_key: str, document_name: str, result: dict) -> None:
         st.json(validation.data)
 
 
+def _show_error(message: UserMessage, technical_detail: str) -> None:
+    """Aviso de un fallo en castellano, con el texto técnico plegado aparte."""
+    st.warning(f"{message.problem}\n\n**Qué hacer:** {message.action}", icon="⚠️")
+    with st.expander("Detalle técnico del error"):
+        st.code(technical_detail, language=None, wrap_lines=True)
+
+
 def _show_result(document_key: str, document_name: str, result: dict) -> None:
     """Muestra el resultado de un documento: tipo, revisión de tablas y llamadas."""
     if result.get("error"):
-        stage = STAGE_LABELS.get(result.get("error_stage"), "proceso")
-        st.error(f"Error en la {stage}: {result['error']}")
+        message = result.get("error_message") or model_error_message(
+            result.get("error_stage")
+        )
+        _show_error(message, result["error"])
 
     document_type = result.get("document_type")
     st.markdown(f"**Tipo de documento:** {_format_document_type(document_type)}")
@@ -429,7 +445,13 @@ with document_tab:
                     with st.spinner("Clasificando y extrayendo datos con Groq..."):
                         processed_result = procesar_documento(client, image_bytes)
                 except ErrorProcesamiento as error:
-                    st.error(str(error))
+                    _show_error(IMAGE_ERROR_MESSAGE, str(error))
+                except Exception as error:
+                    # Un fallo que no es del modelo no debe romper la página: se
+                    # explica en castellano y el texto técnico queda plegado.
+                    _show_error(
+                        UNEXPECTED_ERROR_MESSAGE, f"{type(error).__name__}: {error}"
+                    )
                 else:
                     results = st.session_state.setdefault("document_results", {})
                     results[document_key] = processed_result

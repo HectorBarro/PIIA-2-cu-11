@@ -18,7 +18,8 @@ class DocumentResult:
     ese caso `error` y `error_stage` dicen qué pasó y en qué etapa. Una extracción
     que no cumple el esquema no es un error: queda en `validation`.
     `failed_generation` es el texto que Groq rechazó, si lo envió. `attempts` suma
-    las llamadas de las dos etapas, incluidas las de la que falló.
+    las llamadas de las dos etapas, incluidas las de la que falló. `error_kind`,
+    `error_status_code` y `error_code` son los de `ModelError`.
     """
 
     document_type: str | None
@@ -30,6 +31,8 @@ class DocumentResult:
     failed_generation: str | None
     attempts: int
     error_kind: str | None = None
+    error_status_code: int | None = None
+    error_code: str | None = None
 
 
 def process_document(client: ModelClient, image_data_url: str) -> DocumentResult:
@@ -51,6 +54,8 @@ def process_document(client: ModelClient, image_data_url: str) -> DocumentResult
             failed_generation=error.failed_generation,
             attempts=error.attempts,
             error_kind=error.kind,
+            error_status_code=error.status_code,
+            error_code=error.error_code,
         )
 
     try:
@@ -66,6 +71,8 @@ def process_document(client: ModelClient, image_data_url: str) -> DocumentResult
             failed_generation=error.failed_generation,
             attempts=classification.attempts + error.attempts,
             error_kind=error.kind,
+            error_status_code=error.status_code,
+            error_code=error.error_code,
         )
 
     return DocumentResult(

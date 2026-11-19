@@ -6,6 +6,7 @@ from typing import Literal, NotRequired, TypedDict
 
 from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.ingesta import image_to_data_url
+from procesamiento_documental.mensajes import UserMessage, model_error_message
 from procesamiento_documental.pipeline import process_document
 from procesamiento_documental.prompts import DOCUMENT_TYPES
 from procesamiento_documental.revision import EntityChange, entity_changes
@@ -18,7 +19,9 @@ class ResultadoProcesamiento(TypedDict):
     `document_type` es `None` si falló la clasificación. `entities` es el JSON de
     la extracción aunque no cumpla el esquema, o `None` si no hubo validación.
     `processing_seconds` suma las latencias de las dos llamadas, o es `None` si
-    alguna falló. `additional_fields` guarda los campos pedidos bajo demanda,
+    alguna falló. `error` es el texto técnico del fallo, en inglés si lo da Groq,
+    y `error_message`, la explicación para la persona que usa la app, o `None` si
+    no hubo fallo. `additional_fields` guarda los campos pedidos bajo demanda,
     separados del esquema.
     """
 
@@ -30,6 +33,7 @@ class ResultadoProcesamiento(TypedDict):
     extraction: ModelResponse | None
     error: str | None
     error_stage: str | None
+    error_message: UserMessage | None
     additional_fields: dict[str, object]
 
 
@@ -90,7 +94,7 @@ def procesar_documento(client: ModelClient, imagen: bytes) -> ResultadoProcesami
 
     Un fallo del modelo no lanza excepción: queda en `error` y `error_stage`
     (`classification` o `extraction`). Solo una imagen que no es JPEG ni PNG lanza
-    `ErrorProcesamiento`.
+    `ErrorProcesamiento`. `error_message` explica el fallo en castellano.
     """
     try:
         image_data_url = image_to_data_url(imagen)
@@ -112,6 +116,16 @@ def procesar_documento(client: ModelClient, imagen: bytes) -> ResultadoProcesami
         "extraction": result.extraction,
         "error": result.error,
         "error_stage": result.error_stage,
+        "error_message": (
+            model_error_message(
+                result.error_stage,
+                result.error_kind,
+                result.error_status_code,
+                result.error_code,
+            )
+            if result.error
+            else None
+        ),
         "additional_fields": {},
     }
 

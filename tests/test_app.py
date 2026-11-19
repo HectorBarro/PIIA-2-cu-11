@@ -8,6 +8,7 @@ from streamlit.testing.v1 import AppTest
 
 from procesamiento_documental.cliente import ModelResponse
 from procesamiento_documental.ingesta import load_dataset
+from procesamiento_documental.mensajes import model_error_message
 from procesamiento_documental.validacion import validate_extraction
 
 APP_PATH = Path(__file__).resolve().parents[1] / "src" / "app.py"
@@ -402,6 +403,9 @@ def test_failed_extraction_shows_its_stage_without_tables(app):
             "extraction": None,
             "error": "Error de la API de Groq: json_validate_failed",
             "error_stage": "extraction",
+            "error_message": model_error_message(
+                "extraction", "api", 400, "json_validate_failed"
+            ),
             "additional_fields": {},
         }
     }
@@ -409,5 +413,34 @@ def test_failed_extraction_shows_its_stage_without_tables(app):
     app.run()
 
     assert not app.exception
-    assert any("Error en la extracción" in error.value for error in app.error)
+    # El único error en rojo es el de la clave de Groq, que el fixture no configura.
+    assert all("GROQ_API_KEY" in error.value for error in app.error)
+    warnings = [item.value for item in app.warning]
+    assert any(
+        "No se ha podido extraer los datos" in warning and "Qué hacer" in warning
+        for warning in warnings
+    )
+    assert not any("json_validate_failed" in warning for warning in warnings)
+    assert "json_validate_failed" in app.code[0].value
     assert not any("cumple el esquema" in item.value for item in app.success)
+
+
+def test_unexpected_processing_failure_is_explained_without_a_traceback(
+    app, monkeypatch
+):
+    def fail(*_args):
+        raise KeyError("hospital")
+
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_MODEL", "test-model")
+    monkeypatch.setattr(
+        "procesamiento_documental.integraciones.procesar_documento", fail
+    )
+    app.run()
+
+    _button(app, "Procesar documento").click().run()
+
+    assert not app.exception
+    assert not app.error
+    assert any("error inesperado" in item.value for item in app.warning)
+    assert "KeyError" in app.code[0].value

@@ -83,6 +83,7 @@ def test_procesar_documento_devuelve_tipo_entidades_y_validacion():
         result["classification"].latency_s + result["extraction"].latency_s
     )
     assert (result["error"], result["error_stage"]) == (None, None)
+    assert result["error_message"] is None
     assert result["additional_fields"] == {}
     sent_images = [
         request["messages"][1]["content"][1]["image_url"]["url"] for request in requests
@@ -112,6 +113,7 @@ def test_procesar_documento_indica_error_de_clasificacion():
     assert result["entities"] is None
     assert result["processing_seconds"] is None
     assert result["error_stage"] == "classification"
+    assert "factura médica" in result["error_message"].problem
     assert len(requests) == 1
 
 
@@ -135,6 +137,10 @@ def test_procesar_documento_indica_extraccion_rechazada_por_groq():
     assert result["processing_seconds"] is None
     assert result["error_stage"] == "extraction"
     assert "json_validate_failed" in result["error"]
+    assert result["error_message"].problem.startswith(
+        "No se ha podido extraer los datos"
+    )
+    assert "Procesar documento" in result["error_message"].action
 
 
 def test_procesar_documento_indica_formato_de_imagen_no_admitido():
