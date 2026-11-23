@@ -1,0 +1,157 @@
+"""Pruebas del OCR y de la asociación de evidencias con la imagen."""
+
+import io
+
+import pytest
+from PIL import Image
+
+from procesamiento_documental.localizacion import (
+    ErrorOCR,
+    draw_evidence_boxes,
+    locate_evidence,
+    recognize_image,
+)
+
+
+def _line(text, box, confidence=0.95):
+    return {"text": text, "box": box, "confidence": confidence}
+
+
+def test_recognize_image_keeps_only_valid_confident_lines(monkeypatch):
+    image = Image.new("RGB", (10, 10), color="white")
+    image_bytes = io.BytesIO()
+    image.save(image_bytes, format="PNG")
+
+    class Engine:
+        def __call__(self, pixels):
+            assert pixels.shape == (10, 10, 3)
+            assert pixels[0, 0].tolist() == [255, 255, 255]
+            return (
+                [
+                    ([[1, 2], [6, 2], [6, 5], [1, 5]], "MRN 1039485", 0.9),
+                    ([[1, 6], [6, 6], [6, 8], [1, 8]], "unclear", 0.2),
+                ],
+                0.01,
+            )
+
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion._ocr_engine", lambda: Engine()
+    )
+
+    lines = recognize_image(image_bytes.getvalue())
+
+    assert lines == [
+        {
+            "text": "MRN 1039485",
+            "box": (1, 2, 6, 5),
+            "confidence": 0.9,
+        }
+    ]
+
+
+def test_recognize_image_reports_invalid_image():
+    with pytest.raises(ErrorOCR, match="No se pudo leer la imagen"):
+        recognize_image(b"not an image")
+
+
+def test_locate_evidence_matches_corrected_values_and_parent_objects():
+    lines = [
+        _line("Patient MRN: 1039485", (10, 20, 120, 40)),
+        _line("Date of birth: 01/05/2021", (10, 45, 150, 65)),
+        _line("Total charges: $1,234.50", (10, 70, 180, 90)),
+    ]
+    evidence = [
+        {
+            "source": "entities",
+            "field": "patient.mrn",
+            "value": "MRN-1039485",
+            "changes": [
+                {
+                    "field": "patient.mrn",
+                    "original": "1039485",
+                    "validated": "MRN-1039485",
+                }
+            ],
+        },
+        {
+            "source": "entities",
+            "field": "patient",
+            "value": {"dob": "2021-01-05"},
+        },
+        {
+            "source": "entities",
+            "field": "financials.total_charges",
+            "value": 1234.5,
+        },
+    ]
+
+    boxes, unresolved = locate_evidence(evidence, lines)
+
+    assert boxes == [
+        (10, 20, 120, 40),
+        (10, 45, 150, 65),
+        (10, 70, 180, 90),
+    ]
+    assert unresolved == []
+
+
+def test_locate_evidence_accepts_a_match_on_either_side_of_a_correction():
+    lines = [_line("MRN-1", (10, 20, 50, 40))]
+    evidence = [
+        {
+            "source": "entities",
+            "field": "patient.mrn",
+            "value": "MRN-1",
+            "changes": [
+                {"field": "patient.mrn", "original": "unreadable", "validated": "MRN-1"}
+            ],
+        }
+    ]
+
+    boxes, unresolved = locate_evidence(evidence, lines)
+
+    assert boxes == [(10, 20, 50, 40)]
+    assert unresolved == []
+
+
+def test_locate_evidence_matches_text_across_lines_and_reports_missing_fields():
+    lines = [
+        _line("Patient is stable at", (10, 20, 120, 40)),
+        _line("discharge home", (10, 45, 110, 65)),
+    ]
+    evidence = [
+        {
+            "source": "entities",
+            "field": "hospital_course",
+            "value": "Patient is stable at discharge home",
+        },
+        {"source": "entities", "field": "patient.mrn", "value": "999999"},
+    ]
+
+    boxes, unresolved = locate_evidence(evidence, lines)
+
+    assert boxes == [(10, 20, 120, 40), (10, 45, 110, 65)]
+    assert unresolved == ["patient.mrn"]
+
+
+def test_locate_evidence_does_not_match_a_partial_word():
+    lines = [_line("Annual report", (10, 20, 100, 40))]
+    evidence = [{"source": "entities", "field": "heading", "value": "Ann"}]
+
+    boxes, unresolved = locate_evidence(evidence, lines)
+
+    assert boxes == []
+    assert unresolved == ["heading"]
+
+
+def test_draw_evidence_boxes_returns_png_with_highlighted_border():
+    image = Image.new("RGB", (20, 20), color="white")
+    source = io.BytesIO()
+    image.save(source, format="JPEG")
+
+    annotated = Image.open(
+        io.BytesIO(draw_evidence_boxes(source.getvalue(), [(2, 2, 10, 10)]))
+    )
+
+    assert annotated.format == "PNG"
+    assert annotated.getpixel((2, 2)) == (255, 75, 75)

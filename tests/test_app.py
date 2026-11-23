@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from procesamiento_documental.cliente import ModelResponse
@@ -80,6 +81,34 @@ def test_processed_document_shows_validation_and_tables(app):
     fields = app.dataframe[0].value
     assert "patient.name" in set(fields["campo"])
     assert len(app.dataframe[1].value) == len(entities["procedures"])
+
+
+def test_processing_runs_ocr_once_and_saves_its_lines(app, monkeypatch):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    line = {"text": "1039485", "box": (10, 20, 80, 40), "confidence": 0.95}
+    calls = []
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_MODEL", "test-model")
+    monkeypatch.setattr(
+        "procesamiento_documental.integraciones.procesar_documento",
+        lambda _client, _image: _processed(document, document.ground_truth),
+    )
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.recognize_image",
+        lambda _image: calls.append(line) or [line],
+    )
+    st.cache_resource.clear()
+
+    try:
+        app.run()
+        _button(app, "Procesar documento").click().run()
+
+        assert not app.exception
+        assert app.session_state["document_ocr"][key]["lines"] == [line]
+        assert calls == [line]
+    finally:
+        st.cache_resource.clear()
 
 
 def _processed(document, entities):
@@ -391,6 +420,84 @@ def test_answer_shows_the_fields_corrected_by_a_person(app):
     assert len(corrections) == 1
     assert "`patient.mrn`" in corrections[0]
     assert '"1039485"' in corrections[0]
+
+
+def test_answer_reports_fields_that_the_ocr_could_not_locate(app):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_ocr"] = {key: {"lines": [], "error": None}}
+    app.session_state["chat_histories"] = {
+        key: [
+            {
+                "role": "assistant",
+                "content": "El MRN es 1039485.",
+                "evidence": [
+                    {
+                        "source": "entities",
+                        "field": "patient.mrn",
+                        "value": "1039485",
+                    }
+                ],
+            }
+        ]
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert any("patient.mrn" in item.value for item in app.caption)
+
+
+def test_answer_draws_the_ocr_box_for_its_evidence(app, monkeypatch):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    box = (10, 20, 80, 40)
+    draw_calls = []
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_ocr"] = {
+        key: {
+            "lines": [
+                {"text": "1039485", "box": box, "confidence": 0.95},
+            ],
+            "error": None,
+        }
+    }
+    app.session_state["chat_histories"] = {
+        key: [
+            {
+                "role": "assistant",
+                "content": "El MRN es MRN-1.",
+                "evidence": [
+                    {
+                        "source": "entities",
+                        "field": "patient.mrn",
+                        "value": "MRN-1",
+                        "changes": [
+                            {
+                                "field": "patient.mrn",
+                                "original": "1039485",
+                                "validated": "MRN-1",
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_evidence_boxes",
+        lambda image, boxes: draw_calls.append(boxes) or image,
+    )
+
+    app.run()
+
+    assert not app.exception
+    assert draw_calls == [[box]]
 
 
 def test_failed_extraction_shows_its_stage_without_tables(app):

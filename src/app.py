@@ -24,12 +24,21 @@ from procesamiento_documental.integraciones import (
     procesar_documento,
     responder_pregunta,
 )
+<<<<<<< HEAD
 from procesamiento_documental.mensajes import (
     IMAGE_ERROR_MESSAGE,
     UserMessage,
     model_error_message,
 )
 from procesamiento_documental.metricas import load_latest_metrics, summarize_metrics
+=======
+from procesamiento_documental.localizacion import (
+    ErrorOCR,
+    draw_evidence_boxes,
+    locate_evidence,
+    recognize_image,
+)
+>>>>>>> b7d0034 (Añade localizacion y actualiza app y tests)
 from procesamiento_documental.pipeline import STAGE_CLASSIFICATION, STAGE_EXTRACTION
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
@@ -279,6 +288,7 @@ def _show_result(document_key: str, document_name: str, result: dict) -> None:
             st.code(extraction.content, language="json")
 
 
+<<<<<<< HEAD
 def _ratio(numerator: int, denominator: int) -> str:
     if not denominator:
         return "—"
@@ -333,6 +343,42 @@ def _show_latest_evaluation() -> None:
     else:
         st.caption("Fallos por tipo: ninguno")
     st.dataframe(pd.DataFrame(report.rows), hide_index=True, width="stretch")
+=======
+def _show_evidence_image(
+    image_bytes: bytes,
+    evidence: list[dict[str, object]],
+    ocr_result: dict[str, object] | None,
+) -> None:
+    """Muestra la imagen y resalta las regiones OCR asociadas a la respuesta."""
+    if not isinstance(ocr_result, dict):
+        st.image(image_bytes, caption="Imagen del documento", width="stretch")
+        st.caption("No hay resultados OCR disponibles para este documento.")
+        return
+    if ocr_result.get("error"):
+        st.image(image_bytes, caption="Imagen del documento", width="stretch")
+        st.caption(f"No se pudo localizar el texto con OCR: {ocr_result['error']}")
+        return
+
+    lines = ocr_result.get("lines", [])
+    boxes, unresolved = locate_evidence(evidence, lines)
+    if boxes:
+        try:
+            annotated_image = draw_evidence_boxes(image_bytes, boxes)
+        except ErrorOCR as error:
+            st.image(image_bytes, caption="Imagen del documento", width="stretch")
+            st.caption(f"No se pudieron dibujar las cajas OCR: {error}")
+        else:
+            st.image(
+                annotated_image,
+                caption="Zonas del documento que respaldan la respuesta",
+                width="stretch",
+            )
+    else:
+        st.image(image_bytes, caption="Imagen del documento", width="stretch")
+    if unresolved:
+        fields = ", ".join(f"`{field}`" for field in unresolved)
+        st.caption(f"No se pudo localizar con fiabilidad en la imagen: {fields}.")
+>>>>>>> b7d0034 (Añade localizacion y actualiza app y tests)
 
 
 def _report_row(
@@ -491,6 +537,12 @@ with document_tab:
             else:
                 st.info("Los resultados se mostrarán al procesar el documento.")
 
+        ocr_result = st.session_state.get("document_ocr", {}).get(document_key)
+        if isinstance(ocr_result, dict) and ocr_result.get("error"):
+            st.warning(
+                f"No se pudo preparar la localización OCR: {ocr_result['error']}"
+            )
+
         st.divider()
         process_column, status_column = st.columns([1, 3], vertical_alignment="center")
         with process_column:
@@ -516,6 +568,22 @@ with document_tab:
                 else:
                     results = st.session_state.setdefault("document_results", {})
                     results[document_key] = processed_result
+                    ocr_results = st.session_state.setdefault("document_ocr", {})
+                    ocr_results.pop(document_key, None)
+                    if isinstance(processed_result.get("entities"), dict):
+                        try:
+                            with st.spinner("Localizando texto en la imagen..."):
+                                lines = recognize_image(image_bytes)
+                        except ErrorOCR as error:
+                            ocr_results[document_key] = {
+                                "lines": [],
+                                "error": str(error),
+                            }
+                        else:
+                            ocr_results[document_key] = {
+                                "lines": lines,
+                                "error": None,
+                            }
                     # Un resultado nuevo se revisa desde cero.
                     st.session_state.get("document_reviews", {}).pop(document_key, None)
                     st.rerun()
@@ -589,6 +657,7 @@ with chat_tab:
             )
 
     chat_histories = st.session_state.setdefault("chat_histories", {})
+    ocr_result = st.session_state.get("document_ocr", {}).get(document_key)
     history = (
         chat_histories.setdefault(document_key, []) if document_key is not None else []
     )
@@ -613,6 +682,8 @@ with chat_tab:
                     ),
                     language="json",
                 )
+                if image_bytes is not None:
+                    _show_evidence_image(image_bytes, evidence, ocr_result)
             # Varias evidencias pueden compartir un cambio: se muestra una vez.
             corrected_fields = {
                 change["field"]: change["original"]
