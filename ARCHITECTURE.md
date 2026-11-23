@@ -1,48 +1,172 @@
 # ARCHITECTURE.md — Sistema de procesamiento documental mediante IA
 
+Este documento describe las piezas del sistema, de qué se responsabiliza cada
+una y cómo circula la información entre ellas. Las razones de cada elección
+están en los ADRs de [`decisions/`](decisions/), y lo que hace cada
+funcionalidad, en [`specs/`](specs/).
+
 ## Diagrama
 
+```mermaid
+flowchart TB
+    U([Persona usuaria])
+
+    subgraph UI["Interfaz · src/app.py (Streamlit)"]
+        APP["App Streamlit<br/>carga, visor, tablas editables,<br/>validación humana, chat, exportación,<br/>último reporte de métricas"]
+        SES[("st.session_state<br/>resultado del modelo,<br/>JSON validado, historial")]
+    end
+
+    subgraph SRC["Lógica · src/procesamiento_documental/"]
+        INT["integraciones.py<br/>fachada para la app"]
+        PIPE["pipeline.py<br/>clasificar → extraer → validar"]
+        CLI["cliente.py<br/>ModelClient<br/><b>única pieza que habla con Groq</b>"]
+        PRO["prompts.py<br/>prompts, categorías, PROMPT_VERSION"]
+        ESQ[["Hospital_Bill.json<br/>Discharge_Summary.json<br/>JSON Schema 2020-12"]]
+        VAL["validacion.py<br/>esquema + campos ausentes"]
+        MSG["mensajes.py<br/>errores en castellano"]
+        REV["revision.py<br/>cambios modelo ↔ persona"]
+        TAB["tablas.py<br/>JSON ↔ tablas"]
+        EXP["exportacion.py<br/>JSON, CSV, Excel"]
+        ING["ingesta.py<br/>dataset, imagen → data URL"]
+        MET["metricas.py<br/>comparación y reportes"]
+    end
+
+    subgraph EVAL["Evaluación · script/"]
+        SCR["evaluar_metricas.py"]
+    end
+
+    GROQ{{"API de Groq<br/>modelo de GROQ_MODEL<br/>json_object, temperature=0"}}
+    RAW[("data/raw/<br/>1000 JPEG + verdad original")]
+    NB["Notebooks/limpieza_datos.ipynb"]
+    PROC[("data/processed/<br/>verdad de referencia limpia")]
+    OUT[("output/<br/>metricas_*.csv<br/>prueba_modelo_*.csv")]
+    FILES[/"Ficheros exportados<br/>.json · .csv · .xlsx"/]
+
+    U -- "imagen, correcciones,<br/>preguntas, campo adicional" --> APP
+    APP -- "resultado, tablas, respuestas,<br/>mensajes de error" --> U
+    APP <--> SES
+    APP -- "bytes de la imagen, pregunta,<br/>JSON validado" --> INT
+    INT -- "ResultadoProcesamiento,<br/>ResultadoPregunta" --> APP
+    INT --> PIPE
+    INT -- "preguntas, campo adicional" --> CLI
+    INT --> REV
+    INT --> MSG
+    PIPE --> CLI
+    PIPE --> VAL
+    CLI --> PRO
+    CLI --> ESQ
+    VAL --> ESQ
+    CLI -- "mensajes + imagen<br/>(data URL)" --> GROQ
+    GROQ -- "JSON + tokens" --> CLI
+    APP --> TAB
+    APP --> EXP
+    EXP --> FILES
+    APP -- "lee el último reporte" --> MET
+    MET --> OUT
+
+    RAW --> NB --> PROC
+    ING -- "lee imágenes" --> RAW
+    ING -- "lee verdad limpia" --> PROC
+    SCR --> ING
+    SCR --> PIPE
+    SCR --> MET
+    SCR -- "escribe reportes" --> OUT
 ```
-                 Usuario
-                    |  imagen JPEG, correcciones, preguntas, campo adicional
-                    v
-   +----------------------------------+   imagen / JSON + pregunta    +----------------+
-   |  App Streamlit (src/app.py)      | ----------------------------> |                |
-   |  carga, visor, edición, export   | <---------------------------- |  API de Groq   |
-   +----------------------------------+ tipo + JSON / respuesta       |  (GROQ_MODEL)  |
-                    |  usa                                            |                |
-                    v                                                 +----------------+
-   +----------------------------------+                                       ^
-   |  src/                            | --------------------------------------+
-   |  ingesta, cliente del modelo,    |
-   |  prompts y esquemas, validación  |
-   |  y mensajes de error             |
-   +----------------------------------+
-                    ^  usa
-                    |
-   +----------------------------------+   imágenes + verdad   +----------------------+
-   |  Evaluación (script/)            | <-------------------- |  data/raw/           |
-   +----------------------------------+                       +----------------------+
-                    |  métricas y resultados
-                    v
-               output/
-```
+
+Las flechas indican quién llama a quién o quién lee o escribe un dato. Solo
+`cliente.py` tiene una flecha hacia Groq: ni la app ni el script llaman a la
+API directamente.
 
 ## Componentes
-- **Ingesta** (`src/`): lee las imágenes JPEG de `data/raw/` y los CSV de verdad de referencia limpia de `data/processed/`.
-- **Cliente del modelo** (`src/`): la única pieza que habla con Groq. Monta la petición con la imagen y el prompt, que muestra la estructura del esquema; pide a Groq un objeto JSON, comprueba que cumple el esquema y, si no, pide al modelo que lo corrija; lee la clave y el modelo del entorno; gestiona los fallos de conexión y los reintentos.
-- **Prompts y esquemas** (`src/`): las categorías de clasificación (`bill`, `discharge_summary`) y el esquema JSON de las entidades, con los mismos campos que la verdad de referencia.
-- **Validación** (`src/`): comprueba que la respuesta es un JSON válido según el esquema y marca los campos ausentes.
-- **Mensajes de error** (`src/`): traducen cada fallo del modelo, según su etapa, el código HTTP y el código de error de Groq, a una explicación en castellano de qué ha pasado y qué hacer.
-- **App Streamlit** (`src/app.py`): solo la interfaz. Carga y muestra la imagen, lanza el procesamiento, enseña los resultados en tablas editables, deja marcarlos como validados por una persona, los exporta a Excel, CSV y JSON y responde preguntas sobre el documento. La conversión entre el JSON y las tablas, su validación y la generación de los ficheros exportados viven en `src/`.
-- **Evaluación** (`script/`): procesa el dataset con las mismas funciones de `src/`, compara con la verdad de referencia y guarda métricas y tiempos en `output/`.
-- **Referencias depuradas** (`data/processed/`): CSV utilizados para evaluar la extracción, vinculados a las imágenes de `data/raw/`.
+
+| Componente | Responsabilidad | Recibe | Produce |
+|---|---|---|---|
+| **App Streamlit** (`src/app.py`) | Solo la presentación. Carga la imagen, la muestra, lanza el procesamiento, enseña tipo, validación y entidades en tablas editables, deja marcar el resultado como validado, ofrece el chat, el campo adicional, las descargas y el último reporte de métricas. Lee `.env` al arrancar. | Imagen JPEG/PNG subida o elegida del dataset, ediciones en tablas, preguntas. | Llamadas a `integraciones.py`, `tablas.py` y `exportacion.py`. Pantallas y descargas. |
+| **Estado de sesión** (`st.session_state`) | Guarda por documento el resultado del modelo, el último JSON validado por la persona, los campos adicionales y el historial del chat. No hay base de datos: todo vive solo durante la sesión. | Lo que escribe la app. | Lo que lee la app al repintarse. |
+| **Integraciones** (`integraciones.py`) | Fachada entre la interfaz y la lógica. `procesar_documento()` convierte la imagen y llama a la tubería. `responder_pregunta()` y `extraer_campo_adicional()` llaman al cliente y comprueban la respuesta. Convierte los fallos en `ErrorProcesamiento` con mensaje en castellano. | Bytes de la imagen, pregunta, historial, JSON validado. | `ResultadoProcesamiento` (tipo, entidades, validación, latencias, error) y `ResultadoPregunta` (respuesta, evidencias, cambios). |
+| **Tubería** (`pipeline.py`) | Procesa un documento en serie: clasifica, extrae con el esquema del tipo y valida. Registra en qué etapa falla (`classification` o `extraction`). La usan la app y el script, así que los dos procesan igual. | `ModelClient` y la imagen como *data URL*. | `DocumentResult`. |
+| **Cliente del modelo** (`cliente.py`) | La única pieza que habla con Groq. Lee `GROQ_API_KEY` y `GROQ_MODEL` del entorno, pide `json_object` con `temperature=0`, reintenta los fallos transitorios (hasta 5 intentos, respetando `retry-after`) y, si la respuesta no cumple el esquema, le devuelve al modelo sus errores para que la corrija (hasta 3 llamadas). Mide latencia y tokens. | Mensajes de `prompts.py` y el esquema que debe cumplir la respuesta. | `ModelResponse` (contenido, latencia, tokens, intentos) o `ModelError` (etapa, código HTTP, código de Groq). |
+| **Prompts** (`prompts.py`) | Construye las peticiones: clasificación (`bill`, `discharge_summary`), extracción con el esqueleto del esquema, preguntas y campo adicional. Fija `PROMPT_VERSION` para poder comparar evaluaciones. | Imagen, tipo documental, contexto JSON, pregunta. | Lista de mensajes y esquema de la respuesta. |
+| **Esquemas** (`src/Hospital_Bill.json`, `src/Discharge_Summary.json`) | Definen los campos de cada tipo, con los mismos campos que la verdad limpia. Ver el [ADR de esquemas](decisions/esquemas-extraccion-documental.md). | — | JSON Schema Draft 2020-12. |
+| **Validación** (`validacion.py`) | Comprueba que el JSON de extracción es válido según su esquema y lista los campos ausentes (`null`). | Tipo documental y texto JSON. | `ValidationResult` (válido, errores, campos ausentes, datos). |
+| **Mensajes de error** (`mensajes.py`) | Traduce cada fallo, según su etapa, el código HTTP y el código de error de Groq, a qué ha pasado y qué hacer, en castellano. El texto técnico se conserva aparte. | Etapa, tipo de error, código HTTP y código de Groq. | `UserMessage`. |
+| **Revisión** (`revision.py`) | Calcula qué campos cambió la persona respecto a lo que extrajo el modelo, para que el chat lo diga. Los cambios no se envían a Groq. | JSON del modelo y JSON validado. | Lista de `EntityChange`. |
+| **Tablas** (`tablas.py`) | Convierte el JSON en las tablas que se editan en la app y las tablas editadas de vuelta a JSON, validándolo contra el esquema. | Tipo documental y JSON o tablas. | `DataFrame` por sección o JSON y su validación. |
+| **Exportación** (`exportacion.py`) | Genera en memoria los ficheros de descarga del resultado corregido. | Tipo documental y entidades. | Bytes de `.json`, `.csv` y `.xlsx`. |
+| **Ingesta** (`ingesta.py`) | Lee las imágenes de `data/raw/` con su verdad limpia de `data/processed/`, toma muestras reproducibles (semilla 42) y convierte imágenes a *data URL*. | Rutas del dataset. | Lista de `Document` y *data URLs*. |
+| **Métricas** (`metricas.py`) | Compara la extracción con la verdad limpia campo a campo, resume los reportes y localiza el último de `output/`. | JSON de referencia y predicho, CSV de `output/`. | `ExtractionMetrics`, `MetricsSummary`, `MetricsReport`. |
+| **Evaluación** (`script/evaluar_metricas.py`) | Procesa una muestra del dataset con la misma tubería que la app, llamando a Groq una vez por documento, y guarda métricas, tiempos, tokens y coste. | Muestra de `ingesta.py`, precios por millón de tokens. | `output/metricas_*.csv` y `output/prueba_modelo_*.csv`. |
+| **Limpieza de la verdad** (`Notebooks/limpieza_datos.ipynb`) | Quita de la verdad original los campos que no se ven en las imágenes de su tipo. Se ejecuta una vez y cada vez que cambia un esquema. | CSV de `data/raw/`, que no se modifica. | CSV de `data/processed/`. |
+| **API de Groq** (externa) | Ejecuta el modelo multimodal. | Mensajes con la imagen y el prompt. | Objeto JSON y uso de tokens, o un error HTTP. |
 
 ## Flujo entre componentes
-La persona usuaria sube una imagen en la app. La app la pasa al cliente del modelo, que la envía a Groq junto con el prompt, con la estructura del esquema, y recibe el tipo de documento y las entidades; si una respuesta no cumple el esquema, el cliente le pide al modelo que la corrija. La validación comprueba el JSON. La app muestra el resultado, la persona lo corrige si hace falta y lo exporta. Si una llamada falla, el cliente guarda el código HTTP y el código de error de Groq, y la app muestra el mensaje en castellano de `src/` en lugar del texto técnico, que queda plegado aparte.
 
-Las preguntas conversacionales envían a Groq el prompt base, el JSON del documento, la pregunta y el historial reciente; no vuelven a enviar la imagen. El JSON es el último que la persona ha marcado como validado; mientras no se haya validado ninguno, es el del modelo. Groq traduce la pregunta a una intención y rutas JSON candidatas, sin generar valores ni respuestas factuales. La integración resuelve las rutas en Python, verifica que existan y crea la respuesta a partir de sus valores. Cuando la respuesta usa un dato que la persona corrigió, lo dice e indica el valor que había extraído el modelo: los cambios entre los dos JSON los calcula `src/` y no se envían a Groq. Si la pregunta es ambigua o falta un valor, solicita aclaración y puede sugerir rutas existentes. Las preguntas ajenas al documento se rechazan. El chat no calcula ni deduce valores.
+### 1. Procesar un documento ([`prototipo-streamlit`](specs/prototipo-streamlit.md), [`validacion-extraccion`](specs/validacion-extraccion.md))
 
-La extracción de un campo adicional sí vuelve a enviar la imagen a Groq. El valor encontrado se añade a `additional_fields`, separado de `entities`, para conservar intacto el esquema del documento. Los resultados y los historiales por documento viven solo en la sesión actual de Streamlit.
+1. La persona sube una imagen o elige una del dataset. La app pasa sus bytes a
+   `integraciones.procesar_documento()`.
+2. Integraciones la convierte en *data URL* (`ingesta.image_to_data_url`) y
+   llama a `pipeline.process_document()`.
+3. La tubería pide al cliente la **clasificación**. El cliente envía a Groq la
+   imagen con el prompt de `prompts.py` y recibe `{"document_type": ...}`.
+4. Con el tipo, la tubería pide la **extracción**. El cliente envía la imagen
+   con el esqueleto del esquema de ese tipo. Si la respuesta no cumple el
+   esquema, le devuelve al modelo sus errores para que la corrija.
+5. `validacion.py` comprueba el JSON final y lista los campos ausentes.
+6. La app guarda el `ResultadoProcesamiento` en la sesión y lo muestra en
+   tablas editables (`tablas.entities_to_tables`).
+7. Si una llamada falla, el cliente lanza `ModelError` con la etapa y los
+   códigos de error. La app muestra el mensaje de `mensajes.py` y deja plegado
+   el texto técnico.
 
-La evaluación corre aparte, sin la app: recorre las imágenes de `data/raw/` y compara cada resultado con la referencia depurada de `data/processed/`.
+### 2. Corregir, validar y exportar ([`edicion-exportacion`](specs/edicion-exportacion.md))
+
+1. La persona edita las tablas. `tablas.tables_to_entities()` las devuelve a
+   JSON y `tablas.validate_tables()` las valida con el mismo esquema.
+2. Al marcar el resultado como validado, la app guarda ese JSON en la sesión
+   como «último JSON validado», junto al original del modelo.
+3. Las descargas llaman a `exportacion.to_json_bytes`, `to_csv_bytes` y
+   `to_excel_bytes` con el JSON validado. Los ficheros se generan en memoria y
+   no se guardan en el servidor.
+
+### 3. Preguntar sobre el documento ([`consulta-documento`](specs/consulta-documento.md))
+
+1. La app llama a `integraciones.responder_pregunta()` con la pregunta, el
+   historial reciente y el último JSON validado (o el del modelo si no hay
+   ninguno validado).
+2. `revision.entity_changes()` calcula qué cambió la persona. Esos cambios se
+   quedan en Python: no se envían a Groq.
+3. El cliente envía a Groq el JSON, la pregunta y el historial, **sin la
+   imagen**. Groq devuelve una intención y rutas JSON candidatas, no valores.
+4. Integraciones comprueba que las rutas existen, lee sus valores del JSON y
+   redacta la respuesta. Si usa un dato corregido, lo dice e indica lo que
+   había extraído el modelo. Si la pregunta es ambigua o falta el dato, pide
+   aclaración. Si la pregunta no trata del documento, la rechaza. El chat no
+   calcula ni deduce valores.
+
+**Campo adicional.** `extraer_campo_adicional()` sí vuelve a enviar la imagen a
+Groq. El valor se guarda en `additional_fields`, separado de `entities`, para no
+romper el esquema.
+
+### 4. Evaluar el modelo ([`evaluacion-metricas`](specs/evaluacion-metricas.md))
+
+1. `limpieza_datos.ipynb` genera la verdad limpia en `data/processed/` a partir
+   de `data/raw/`.
+2. `evaluar_metricas.py` toma una muestra con `ingesta.sample_documents()`
+   (12 facturas y 12 informes, semilla 42) y procesa cada imagen con la misma
+   `pipeline.process_document()` que la app.
+3. `metricas.compare_extraction()` compara cada resultado con su verdad limpia.
+   El script escribe en `output/` un CSV de métricas y otro de la prueba del
+   modelo (clasificación, JSON válidos, latencia, tokens y coste).
+4. La app lee el último reporte con `metricas.load_latest_metrics()` y lo
+   muestra. No vuelve a evaluar.
+
+## Decisiones que dan forma a la arquitectura
+
+| ADR | Efecto en la arquitectura |
+|---|---|
+| [Inferencia con la API de Groq](decisions/modelo-via-api-groq.md) | El modelo es un servicio externo detrás de un único cliente. El esquema se valida en el cliente, no en Groq. |
+| [Esquemas de extracción documental](decisions/esquemas-extraccion-documental.md) | Un esquema por tipo, que comparten cliente, validación, tablas, exportación y evaluación. Por eso existe la verdad limpia. |
+| [Interfaz en Streamlit](decisions/interfaz-streamlit.md) | La app es una capa fina sobre `src/`, de modo que el script de evaluación ejecuta el mismo código. |
+| [Ruff como linter y formateador](decisions/linter-ruff.md) | Un único estilo y un único comando de comprobación en todo `src/`, `script/` y `tests/`. |
+| [Configuración de los asistentes de IA](decisions/configuracion-asistentes.md) | Dónde leen las reglas del repositorio los asistentes que lo modifican. |
