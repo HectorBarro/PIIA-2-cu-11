@@ -74,6 +74,38 @@ La limpieza quita campos enteros por tipo documental, no valores imagen a
 imagen. Si hay dudas sobre si un valor concreto se ve en su imagen, debe
 comprobarse con revisión humana.
 
+## Alternativas consideradas
+
+- **Un único esquema común para los dos tipos**, con todos los campos
+  opcionales. Rechazada: las facturas y los informes de alta casi no comparten
+  campos fuera de `hospital`, `patient` y `diagnosis`. Con un esquema común, el
+  modelo puede rellenar campos del otro tipo, como `medications` en una
+  factura, y la validación no lo detecta. Las tablas y la exportación tendrían
+  además secciones vacías según el tipo.
+- **Conservar todos los campos de la verdad de referencia original** y dejar
+  que la evaluación distinga los que no se ven. Era la decisión anterior.
+  Sustituida: el modelo solo podía devolverlos como `null`, la evaluación los
+  contaba como fallos y las métricas mezclaban errores de lectura con datos que
+  no están en la imagen.
+- **Omitir las claves que no aparecen** en lugar de devolverlas con `null`.
+  Rechazada: sin una forma fija, las tablas editables, la exportación CSV y la
+  comparación con la verdad tendrían que adivinar qué claves faltan. Además,
+  no se podría distinguir «el modelo vio que no estaba» de «el modelo olvidó la
+  clave».
+- **Permitir propiedades adicionales** (`additionalProperties: true`).
+  Rechazada: el modelo inventa claves (por ejemplo, `hospital.phone`) que no se
+  evalúan ni se exportan con estructura. Los campos que pide la persona
+  usuaria van en `additional_fields`, fuera de `entities`.
+- **Definir los tipos con modelos Pydantic** y generar el JSON Schema desde
+  ellos. Rechazada: los esquemas se insertan tal cual en el prompt (como
+  esqueleto) y los leen la validación, las tablas y la evaluación. Un fichero
+  JSON es la única fuente para todos ellos, sin depender de un lenguaje ni
+  añadir una dependencia. `jsonschema` ya valida tipos, `required`, `format:
+  date` y `additionalProperties`.
+- **Delegar el cumplimiento del esquema en Groq** (`json_schema` estricto).
+  Probada y descartada: Groq no lo aplicó en las peticiones con imagen. Ver el
+  [ADR de Groq](modelo-via-api-groq.md). El esquema se valida en el cliente.
+
 ## Consecuencias
 
 - El cliente de Groq deberá seleccionar el esquema según la clase documental.
@@ -98,3 +130,48 @@ comprobarse con revisión humana.
 - [`src/Discharge_Summary.json`](../src/Discharge_Summary.json)
 - [`specs/evaluacion-metricas.md`](../specs/evaluacion-metricas.md)
 - [`Notebooks/limpieza_datos.ipynb`](../Notebooks/limpieza_datos.ipynb)
+- Especificación de JSON Schema Draft 2020-12:
+  https://json-schema.org/draft/2020-12
+- Guía de `null`, `required` y `additionalProperties`:
+  https://json-schema.org/understanding-json-schema/reference/object
+- Librería `jsonschema` de Python, validación y `FormatChecker`:
+  https://python-jsonschema.readthedocs.io/en/stable/validate/
+- Salidas estructuradas de Groq (por qué no se usa `json_schema` estricto):
+  https://console.groq.com/docs/structured-outputs
+- Dataset original: https://www.kaggle.com/datasets/devp1866/noisy-medical-document-images-ocr
+
+Fragmento de `src/Hospital_Bill.json`: cada objeto cierra sus propiedades y
+declara todas sus claves como obligatorias, pero admite `null`.
+
+```json
+"patient": {
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": ["string", "null"] },
+    "dob":  { "type": ["string", "null"], "format": "date" },
+    "mrn":  { "type": ["string", "null"] }
+  },
+  "required": ["name", "dob", "mrn"]
+}
+```
+
+Cómo se aplica en `src/procesamiento_documental/validacion.py`. `FormatChecker`
+es necesario para que `format: date` se compruebe; sin él, solo se anota.
+
+```python
+from jsonschema import Draft202012Validator, FormatChecker
+
+validator = Draft202012Validator(
+    load_extraction_schema(document_type), format_checker=FormatChecker()
+)
+errors = [error.message for error in validator.iter_errors(data)]
+```
+
+El mismo esquema se convierte en un esqueleto para el prompt
+(`prompts.schema_skeleton`), de modo que el modelo ve exactamente las claves
+que luego se validan:
+
+```json
+{"patient": {"name": "string|null", "dob": "YYYY-MM-DD|null", "mrn": "string|null"}}
+```

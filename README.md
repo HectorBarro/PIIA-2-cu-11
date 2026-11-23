@@ -89,6 +89,20 @@ La verdad de referencia original incluye campos que no aparecen en las imágenes
   **El resultado no es definitivo.** La prueba usó los esquemas de extracción actuales, que incluyen campos de la verdad de referencia que no aparecen en las imágenes. Esos campos ya se han quitado de los esquemas, y un esquema distinto puede cambiar la tasa de rechazos. La prueba se repetirá completa con los esquemas nuevos y con la cuota diaria sin gastar; el modelo se confirmará o se descartará con esas cifras.
 - Ruff como linter y formateador ([ADR](decisions/linter-ruff.md)), y pytest para las pruebas.
 
+## Arquitectura y decisiones
+
+La arquitectura de la solución, con el diagrama de componentes, la responsabilidad de cada uno y el flujo de extremo a extremo de cada funcionalidad, está en **[`ARCHITECTURE.md`](ARCHITECTURE.md)**.
+
+Las decisiones de implementación están documentadas como ADRs en [`decisions/`](decisions/):
+
+| ADR | Decisión |
+|---|---|
+| [`modelo-via-api-groq.md`](decisions/modelo-via-api-groq.md) | Inferencia con la API de Groq, con el modelo leído de `GROQ_MODEL` y el esquema validado en el cliente |
+| [`esquemas-extraccion-documental.md`](decisions/esquemas-extraccion-documental.md) | Un JSON Schema por tipo documental, solo con los campos visibles, y una verdad de referencia limpia para evaluar |
+| [`interfaz-streamlit.md`](decisions/interfaz-streamlit.md) | Interfaz en Streamlit como capa fina sobre `src/` |
+| [`linter-ruff.md`](decisions/linter-ruff.md) | Ruff como único linter y formateador |
+| [`configuracion-asistentes.md`](decisions/configuracion-asistentes.md) | Dónde viven las instrucciones, skills y subagentes de los asistentes de IA |
+
 ## Estructura del repositorio
 
 ````
@@ -111,7 +125,7 @@ PIIA-2-cu-11/
 ├── tests/         # Pruebas automatizadas del proyecto
 ├── .gitignore
 ├── AGENTS.md
-├── ARCHITECTURE.md
+├── ARCHITECTURE.md  # Arquitectura de la solución
 └── README.md
 ````
 

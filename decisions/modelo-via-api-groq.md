@@ -19,6 +19,44 @@ Groq también ofrece salida ajustada a un esquema (`json_schema` en modo estrict
 - Fijar el nombre del modelo en el código. Rechazada: si Groq retira el modelo habría que cambiar código.
 
 ## Referencias
-- https://console.groq.com/docs/vision
-- https://console.groq.com/docs/structured-outputs
+- Visión en Groq (formato de la imagen como *data URL* y límites de tamaño): https://console.groq.com/docs/vision
+- Salidas estructuradas, `json_object` frente a `json_schema`: https://console.groq.com/docs/structured-outputs
+- Límites de uso por nivel (el diario de tokens cortó la primera prueba): https://console.groq.com/docs/rate-limits
+- Códigos de error de la API: https://console.groq.com/docs/errors
+- SDK de Python: https://github.com/groq/groq-python
 - `docs/Planificación.pdf`
+- Resultados de la primera prueba del modelo: `README.md`, sección «Tecnologías», y `output/prueba_modelo_*.csv`.
+
+Cómo se llama a Groq en `src/procesamiento_documental/cliente.py`. Es la única llamada del proyecto. El SDK no reintenta (`max_retries=0`): los reintentos los hace el cliente, para medir bien la latencia y respetar `retry-after`.
+
+```python
+import os
+import groq
+
+client = groq.Groq(api_key=os.environ["GROQ_API_KEY"], max_retries=0)
+response = client.chat.completions.create(
+    model=os.environ["GROQ_MODEL"],
+    messages=[
+        {"role": "system", "content": prompt_con_esqueleto_del_esquema},
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Extract the entities."},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/jpeg;base64,..."},
+                },
+            ],
+        },
+    ],
+    response_format={"type": "json_object"},  # no "json_schema": ver Motivación
+    temperature=0,
+)
+```
+
+Configuración local, en `.env` (no se versiona):
+
+```
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=<modelo con visión y modo JSON>
+```
