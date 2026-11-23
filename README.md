@@ -16,7 +16,7 @@ La persona usuaria carga un documento, ve el resultado, puede corregirlo y lo ex
 
 ## Motivación
 
-Las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir los datos de sus documentos. La herramienta está pensada para el personal administrativo que lo hace a diario con documentos médicos: el de admisión y facturación de un hospital o el de tramitación de siniestros de una aseguradora de salud, que recibe facturas e informes de alta y tiene que registrar sus datos. Es una tarea lenta, cara y propensa a errores. Los modelos multimodales actuales prometen automatizarla sin entrenar un modelo para cada tipo de documento. Este proyecto quiere comprobar hasta dónde llega esa promesa: medir la precisión de un modelo de propósito general al clasificar y extraer datos de documentos con ruido realista, y demostrar en una herramienta interactiva, con una persona que valida los resultados, cuánto trabajo puede ahorrar.
+Hoy en día, las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir los datos de sus documentos. Es una tarea lenta, cara y propensa a errores. Los modelos multimodales actuales prometen automatizarla sin la necesidad de entrenar un modelo para cada tipo de documento. Este proyecto quiere comprobar hasta dónde llega esa promesa: medir la precisión de un modelo de propósito general al clasificar y extraer datos de documentos con ruido realista, y demostrar en una herramienta interactiva, con una persona que valida los resultados, cuánto trabajo puede ahorrar.
 
 ## Alcance
 
@@ -26,6 +26,7 @@ Las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir
 - Clasificación documental y extracción de entidades a JSON estructurado mediante un modelo multimodal servido por la API de Groq.
 - Interfaz en Streamlit: carga e inspección de la imagen, ejecución del procesamiento y visualización de los resultados.
 - Preguntas en lenguaje natural sobre el documento cargado (Visual QA).
+- Localización OCR en la imagen de los campos que respaldan una respuesta del chat.
 - Edición y validación humana de las entidades extraídas.
 - Exportación de los resultados a Excel, CSV y JSON.
 - Control de errores: respuestas JSON malformadas, campos ausentes y fallos de conexión.
@@ -38,7 +39,6 @@ Las organizaciones dedican mucho trabajo manual a leer, clasificar y transcribir
   - Detección de anomalías y reglas de negocio sobre los datos extraídos.
   - Indicador de evidencia: el fragmento de texto literal en el que se basa cada dato.
   - Inferencia local con vLLM y un modelo abierto, en lugar de la API online.
-  - Resaltado en la imagen (*bounding boxes*) de dónde está cada dato.
 
 ## Equipo
 
@@ -146,7 +146,7 @@ GROQ_API_KEY=tu_clave
 GROQ_MODEL=qwen/qwen3.8-27b
 ```
 
-> **Privacidad:** las imágenes se envían completas, codificadas en Base64, a la API online de Groq. Las consultas también envían a Groq el JSON extraído, o el validado, y las preguntas. No proceses ni consultes documentos que no estés autorizado a compartir con ese servicio.
+> **Privacidad:** las imágenes se envían completas, codificadas en Base64, a la API online de Groq. Las consultas también envían a Groq el JSON extraído, o el validado, y las preguntas. El OCR de localización se ejecuta en el equipo y sus resultados no se envían a Groq. No proceses ni consultes documentos que no estés autorizado a compartir con ese servicio.
 
 ### Cómo funciona el procesamiento
 
@@ -255,7 +255,7 @@ La interfaz usa tres funciones de `src/procesamiento_documental/integraciones.py
 | `error_message` | El `UserMessage` de `model_error_message()` que la app muestra en lugar del error técnico, o `None` |
 | `additional_fields` | Campos pedidos bajo demanda en la consulta, separados de `entities` |
 
-La app crea el cliente una sola vez con `ModelClient.from_env()` y se lo pasa a `procesar_documento()`. `responder_pregunta()` envía el prompt base, el JSON del documento, el historial reciente y la pregunta (no la imagen). Groq devuelve una intención y las rutas JSON candidatas, no una respuesta factual. Python comprueba que las rutas existan, obtiene sus valores y redacta la respuesta con esos valores; así, el modelo no puede cambiar el dato al parafrasearlo. Si falta un valor o la pregunta es ambigua, el chat pide una aclaración y puede sugerir rutas como `hospital.name`. Las preguntas ajenas al documento se rechazan. Este flujo solo recupera valores explícitos del JSON: no calcula ni deduce datos. Si recibe el JSON validado, envía ese JSON en lugar del que extrajo el modelo y calcula con `entity_changes()` los cambios entre los dos, que no viajan a Groq. Cada evidencia sobre `entities` vuelve con una clave `changes` si la afecta algún cambio: uno en su mismo campo, en uno que lo contiene (`procedures` para `procedures.0.desc`) o en uno contenido en él. La respuesta dice entonces que una persona corrigió el campo y qué valor había extraído el modelo, sin depender de que Groq lo mencione. `extraer_campo_adicional()` sí envía la imagen para localizar el campo solicitado; si no está visible, muestra un error. Estas dos funciones crean su propio cliente desde el entorno.
+La app crea el cliente una sola vez con `ModelClient.from_env()` y se lo pasa a `procesar_documento()`. `responder_pregunta()` envía el prompt base, el JSON del documento, el historial reciente y la pregunta (no la imagen). Groq devuelve una intención y las rutas JSON candidatas, no una respuesta factual. Python comprueba que las rutas existan, obtiene sus valores y redacta la respuesta con esos valores; así, el modelo no puede cambiar el dato al parafrasearlo. Si falta un valor o la pregunta es ambigua, el chat pide una aclaración y puede sugerir rutas como `hospital.name`. Las preguntas ajenas al documento se rechazan. Este flujo solo recupera valores explícitos del JSON: no calcula ni deduce datos. Si recibe el JSON validado, envía ese JSON en lugar del que extrajo el modelo y calcula con `entity_changes()` los cambios entre los dos, que no viajan a Groq. Cada evidencia sobre `entities` vuelve con una clave `changes` si la afecta algún cambio: uno en su mismo campo, en uno que lo contiene (`procedures` para `procedures.0.desc`) o en uno contenido en él. La respuesta dice entonces que una persona corrigió el campo y qué valor había extraído el modelo, sin depender de que Groq lo mencione. La app ejecuta RapidOCR localmente al procesar el documento y conserva las líneas con sus cajas en la sesión; al mostrar una respuesta, asocia los valores de sus evidencias con el texto OCR y dibuja las cajas encontradas. En campos corregidos intenta localizar primero el valor original del modelo, que es el que aparece en la imagen. Una coincidencia dudosa o inexistente se muestra como no localizada, nunca como una caja estimada. `extraer_campo_adicional()` sí envía la imagen para localizar el campo solicitado; si no está visible, muestra un error. Estas dos funciones crean su propio cliente desde el entorno.
 
 Lanza la aplicación desde la raíz del repositorio:
 
