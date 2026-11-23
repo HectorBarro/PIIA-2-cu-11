@@ -78,6 +78,7 @@ Es uno de los objetivos impuestos: crear la interfaz principal, el componente de
   - con un 400 `json_validate_failed` en la extracción devuelve el tipo, `entities` a `None` y `error_stage` igual a `extraction`.
 - `tests/test_app.py` usa `AppTest.from_file("src/app.py", default_timeout=30)`, de `streamlit.testing.v1`, sin red y comprueba que la app arranca sin excepciones y que, sin `GROQ_API_KEY`, muestra un `st.error` que nombra la variable. Para que no lea el `.env` de la máquina, el test parchea `dotenv.load_dotenv` y borra `GROQ_API_KEY` y `GROQ_MODEL` con `monkeypatch`.
 - `src/app.py` no contiene `import groq` ni `import jsonschema`, ni las funciones que esta spec retira (comprobable con una búsqueda en el fichero).
+- En `src/app.py`, `ModelClient.from_env()` se llama en un solo sitio, la función `_model_client()`, que lleva el decorador `@st.cache_resource` (comprobable con una búsqueda en el fichero).
 - Prueba manual con la API real, anotada en el PR:
   - con `med_doc_bill_100001_noisy.jpg`, elegida en el dataset local, la app muestra el tipo `bill`, el hospital «Lilavati Hospital», el nombre de paciente «Amit Singh» y 5 procedimientos;
   - con cualquier informe de `data/raw/discharge_summaries/`, muestra el tipo `discharge_summary` y una fila `hospital_course` en la tabla de campos;
