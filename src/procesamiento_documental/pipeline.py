@@ -4,10 +4,22 @@ from dataclasses import dataclass, replace
 from typing import Final
 
 from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
+from procesamiento_documental.prompts import DOCUMENT_TYPE_DISCHARGE_SUMMARY
 from procesamiento_documental.validacion import ValidationResult, validate_extraction
 
 STAGE_CLASSIFICATION: Final = "classification"
 STAGE_EXTRACTION: Final = "extraction"
+# Procedimientos del dataset con una coma en el nombre. En los informes de alta los
+# procedimientos van en una frase separados por comas, y sin esta lista no se sabe
+# si «Office Visit, Est Patient» es uno o dos.
+PROCEDURES_WITH_COMMA: Final = frozenset(
+    {
+        "Office Visit, Est Patient",
+        "Electrocardiogram, Routine ECG",
+        "X-Ray Knee, 3 Views",
+        "Chest X-Ray, 1 View",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -81,7 +93,9 @@ def process_document(client: ModelClient, image_data_url: str) -> DocumentResult
         document_type=document_type,
         classification=classification,
         extraction=extraction,
-        validation=_normalized(validate_extraction(document_type, extraction.content)),
+        validation=_normalized(
+            document_type, validate_extraction(document_type, extraction.content)
+        ),
         error=None,
         error_stage=None,
         failed_generation=None,
@@ -89,26 +103,75 @@ def process_document(client: ModelClient, image_data_url: str) -> DocumentResult
     )
 
 
-def normalize_extraction(data: dict) -> dict:
+def normalize_extraction(document_type: str, data: dict) -> dict:
     """Devuelve una copia de `data` con las convenciones del proyecto aplicadas.
 
-    `financials.insurance_adjustment` se guarda en positivo: las facturas lo
-    imprimen con signo negativo y la referencia lo guarda en valor absoluto. Se
-    corrige aquí y no en el prompt para no depender de que el modelo lo haga.
+    Se corrige aquí y no en el prompt para no depender de que el modelo lo haga:
+
+    - `financials.insurance_adjustment` se guarda en positivo: las facturas lo
+      imprimen con signo negativo y la referencia lo guarda en valor absoluto.
+    - En los informes de alta, `procedures` queda con un procedimiento por objeto
+      (ver `split_procedures()`). En las facturas no se toca: la tabla ya los separa.
     """
+    data = dict(data)
     financials = data.get("financials")
-    if not isinstance(financials, dict):
-        return data
-    adjustment = financials.get("insurance_adjustment")
-    if isinstance(adjustment, bool) or not isinstance(adjustment, int | float):
-        return data
-    return {
-        **data,
-        "financials": {**financials, "insurance_adjustment": abs(adjustment)},
-    }
+    if isinstance(financials, dict):
+        adjustment = financials.get("insurance_adjustment")
+        if isinstance(adjustment, int | float) and not isinstance(adjustment, bool):
+            data["financials"] = {
+                **financials,
+                "insurance_adjustment": abs(adjustment),
+            }
+    if document_type == DOCUMENT_TYPE_DISCHARGE_SUMMARY and isinstance(
+        data.get("procedures"), list
+    ):
+        data["procedures"] = split_procedures(data["procedures"])
+    return data
 
 
-def _normalized(validation: ValidationResult) -> ValidationResult:
+def split_procedures(procedures: list) -> list:
+    """Separa por comas los procedimientos que el modelo juntó en un solo `desc`.
+
+    Después vuelve a unir dos trozos seguidos si forman un nombre de
+    `PROCEDURES_WITH_COMMA`, también cuando el modelo los devolvió en objetos
+    distintos. Un elemento que no es `{"desc": texto}` se deja como está. Un
+    procedimiento nuevo con coma en el nombre que no esté en la lista acaba partido.
+    """
+    # Cada trozo es (texto, None) o, si no se puede partir, (None, elemento original).
+    pieces: list[tuple[str | None, object]] = []
+    for item in procedures:
+        desc = item.get("desc") if isinstance(item, dict) else None
+        parts = (
+            [part.strip() for part in desc.split(",") if part.strip()]
+            if isinstance(desc, str)
+            else []
+        )
+        pieces.extend([(part, None) for part in parts] or [(None, item)])
+
+    known = {_procedure_key(name): name for name in PROCEDURES_WITH_COMMA}
+    result = []
+    position = 0
+    while position < len(pieces):
+        text, original = pieces[position]
+        following = pieces[position + 1][0] if position + 1 < len(pieces) else None
+        if text is not None and following is not None:
+            joined = known.get(_procedure_key(f"{text}, {following}"))
+            if joined is not None:
+                result.append({"desc": joined})
+                position += 2
+                continue
+        result.append({"desc": text} if text is not None else original)
+        position += 1
+    return result
+
+
+def _procedure_key(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def _normalized(document_type: str, validation: ValidationResult) -> ValidationResult:
     if validation.data is None:
         return validation
-    return replace(validation, data=normalize_extraction(validation.data))
+    return replace(
+        validation, data=normalize_extraction(document_type, validation.data)
+    )

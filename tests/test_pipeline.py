@@ -11,7 +11,10 @@ from procesamiento_documental.pipeline import (
     normalize_extraction,
     process_document,
 )
-from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL
+from procesamiento_documental.prompts import (
+    DOCUMENT_TYPE_BILL,
+    DOCUMENT_TYPE_DISCHARGE_SUMMARY,
+)
 
 IMAGE_URL = "data:image/jpeg;base64,AAAA"
 BILL_CLASSIFICATION = '{"document_type": "bill"}'
@@ -122,8 +125,61 @@ def test_negative_insurance_adjustment_is_stored_as_positive():
 
 
 def test_normalize_extraction_leaves_other_values_untouched():
-    assert normalize_extraction(BILL) == BILL
-    assert normalize_extraction({"hospital": None}) == {"hospital": None}
+    assert normalize_extraction(DOCUMENT_TYPE_BILL, BILL) == BILL
+    assert normalize_extraction(DOCUMENT_TYPE_BILL, {"hospital": None}) == {
+        "hospital": None
+    }
     weird = {"financials": {"insurance_adjustment": "-90"}}
-    assert normalize_extraction(weird) == weird
-    assert normalize_extraction({"financials": None}) == {"financials": None}
+    assert normalize_extraction(DOCUMENT_TYPE_BILL, weird) == weird
+    assert normalize_extraction(DOCUMENT_TYPE_BILL, {"financials": None}) == {
+        "financials": None
+    }
+
+
+def test_bill_procedures_with_comma_are_not_split():
+    bill = {"procedures": [{"desc": "Electrocardiogram, Routine ECG", "price": 1}]}
+
+    assert normalize_extraction(DOCUMENT_TYPE_BILL, bill) == bill
+
+
+def _summary_procedures(*descs):
+    data = {"procedures": [{"desc": desc} for desc in descs]}
+    result = normalize_extraction(DOCUMENT_TYPE_DISCHARGE_SUMMARY, data)
+    return [item["desc"] for item in result["procedures"]]
+
+
+def test_summary_procedures_joined_by_the_model_are_split():
+    assert _summary_procedures(
+        "Venipuncture",
+        "Room and Board - Semi-Private, Emergency Room Level 3, IV Therapy",
+    ) == [
+        "Venipuncture",
+        "Room and Board - Semi-Private",
+        "Emergency Room Level 3",
+        "IV Therapy",
+    ]
+
+
+def test_summary_procedure_with_comma_in_its_name_is_kept_or_rejoined():
+    assert _summary_procedures(
+        "Pharmacy Services, Office Visit, Est Patient", "Spirometry"
+    ) == ["Pharmacy Services", "Office Visit, Est Patient", "Spirometry"]
+    # El modelo lo partió en dos objetos.
+    assert _summary_procedures("Office Visit", "Est Patient", "IV Therapy") == [
+        "Office Visit, Est Patient",
+        "IV Therapy",
+    ]
+    assert _summary_procedures("chest x-ray,  1 view") == ["Chest X-Ray, 1 View"]
+
+
+def test_summary_procedures_that_are_not_text_are_kept():
+    data = {"procedures": [{"desc": None}, "IV Therapy", {"desc": "Spirometry"}]}
+    result = normalize_extraction(DOCUMENT_TYPE_DISCHARGE_SUMMARY, data)
+
+    assert result["procedures"] == data["procedures"]
+    assert (
+        normalize_extraction(DOCUMENT_TYPE_DISCHARGE_SUMMARY, {"procedures": None})[
+            "procedures"
+        ]
+        is None
+    )
