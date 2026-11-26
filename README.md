@@ -35,10 +35,12 @@ Hoy en día, las organizaciones dedican mucho trabajo manual a leer, clasificar 
 ### Fuera del proyecto
 
 - Entrenar o ajustar (*fine-tuning*) modelos propios.
-- Las cuatro ampliaciones de la planificación. Quedan fuera de este proyecto sin condiciones; ninguna se abordará aunque sobre tiempo:
+- Tres de las cuatro ampliaciones de la planificación. Quedan fuera de este proyecto sin condiciones; ninguna se abordará aunque sobre tiempo:
   - Detección de anomalías y reglas de negocio sobre los datos extraídos.
   - Indicador de evidencia: el fragmento de texto literal en el que se basa cada dato.
   - Inferencia local con vLLM y un modelo abierto, en lugar de la API online.
+
+  La cuarta, el resaltado en la imagen de dónde está cada dato, sí entra, pero de otra forma: las regiones las localiza un OCR que se ejecuta en el equipo, no unas coordenadas pedidas al modelo (ver «Localización OCR» en «Dentro del proyecto»).
 
 ## Equipo
 
@@ -202,6 +204,8 @@ El JSON nunca se repara en el código: no se rellenan claves ni se borran las qu
 | `src/procesamiento_documental/integraciones.py` | Las funciones que usa la app: `procesar_documento()` traduce el resultado de la tubería, `responder_pregunta()` responde sobre el JSON del modelo o, si lo hay, sobre el validado, `responder_preguntas()` resuelve un lote de preguntas independientes en una sola llamada, y `extraer_campo_adicional()` busca en la imagen un campo pedido bajo demanda. |
 
 ### Pruebas
+
+Con el entorno virtual activado. Con el Python del sistema, sin `pip install -e ".[dev]"`, las pruebas fallan antes de empezar con `ModuleNotFoundError: No module named 'procesamiento_documental'`.
 
 ```bash
 python -m pytest     # pruebas unitarias, sin red ni cuota de Groq
