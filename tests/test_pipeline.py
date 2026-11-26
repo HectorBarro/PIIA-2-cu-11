@@ -8,6 +8,7 @@ from conftest import _client, _completion
 from procesamiento_documental.pipeline import (
     STAGE_CLASSIFICATION,
     STAGE_EXTRACTION,
+    normalize_extraction,
     process_document,
 )
 from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL
@@ -104,3 +105,25 @@ def test_extraction_that_breaks_the_schema_is_not_an_error():
     assert result.error is None
     assert result.extraction.content == '{"hospital": null}'
     assert not result.validation.is_valid
+
+
+def test_negative_insurance_adjustment_is_stored_as_positive():
+    bill = {**BILL, "financials": {**BILL["financials"], "insurance_adjustment": -90.5}}
+    client = _client(
+        [_completion(BILL_CLASSIFICATION), _completion(json.dumps(bill))], []
+    )
+
+    result = process_document(client, IMAGE_URL)
+
+    assert result.validation.is_valid
+    assert result.validation.data["financials"]["insurance_adjustment"] == 90.5
+    # La respuesta en bruto del modelo no se toca.
+    assert result.extraction.content == json.dumps(bill)
+
+
+def test_normalize_extraction_leaves_other_values_untouched():
+    assert normalize_extraction(BILL) == BILL
+    assert normalize_extraction({"hospital": None}) == {"hospital": None}
+    weird = {"financials": {"insurance_adjustment": "-90"}}
+    assert normalize_extraction(weird) == weird
+    assert normalize_extraction({"financials": None}) == {"financials": None}
