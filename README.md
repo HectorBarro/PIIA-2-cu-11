@@ -79,7 +79,7 @@ La verdad de referencia original incluye campos que no aparecen en las imágenes
 - Streamlit para la interfaz ([ADR](decisions/interfaz-streamlit.md)).
 - API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo: `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON, así que no hay otro entre el que elegir. Es un modelo en *preview* y puede retirarse sin aviso; por eso se lee de `GROQ_MODEL`.
 
-  **Qué se ha medido.** Tres ejecuciones de `script/evaluar_metricas.py`, todas con `temperature=0`. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s.
+  **Qué se ha medido.** Tres ejecuciones de `script/evaluar_metricas.py`, todas con `temperature=0`. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s y coste ≤ 10 USD las 1000 imágenes.
 
   | Fecha | `PROMPT_VERSION` | Muestra | Llegaron al modelo | Clasificación | JSON válidos | Latencia por imagen | Qué la cortó o la invalida |
   |---|---|---|---|---|---|---|---|
@@ -145,7 +145,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Hecha |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Hecha |
-| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Pendiente: falta el objetivo de coste en el script y el punto 4 (repetir la medición) |
+| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Pendiente: falta el punto 4 (repetir la medición) |
 | [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
 
 La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec; `consulta-documento.md` solo cubre lo que se añade sobre ellos.
@@ -234,7 +234,7 @@ Procesa 12 facturas y 12 informes de alta (muestra fija, semilla 42); `--per-typ
 - `prueba_modelo_<AAAAMMDD-HHMM>.csv`: tipo predicho, validez del JSON, latencia de cada llamada, tokens, intentos (incluidas las llamadas que piden corregir el formato), campos ausentes y el texto en bruto de la extracción.
 - `metricas_<AAAAMMDD-HHMMSS-ffffff>.csv`: clasificación, validez del JSON, conteos de campos frente a la referencia, errores y tiempo total. No guarda los valores de referencia ni los extraídos.
 
-Al terminar imprime el resumen de las métricas y el de la prueba: acierto en clasificación, JSON válidos, latencia, errores por etapa, coste estimado y si se cumplen los objetivos de calidad. Los precios, en USD por millón de tokens, son opcionales y van juntos: dependen del modelo y Groq los cambia. Sin ellos no se calcula el coste.
+Al terminar imprime el resumen de las métricas y el de la prueba: acierto en clasificación, JSON válidos, latencia, errores por etapa, coste estimado y si se cumplen los objetivos de calidad. Los precios, en USD por millón de tokens, son opcionales y van juntos: dependen del modelo y Groq los cambia. Sin ellos no se calcula el coste, y si los otros tres objetivos se cumplen, el resultado es «sin comprobar: falta el coste» en lugar de «cumplidos».
 
 Gasta cuota de Groq y envía imágenes: son 48 llamadas con la muestra por defecto. En el nivel `on_demand` el límite es de 200 000 tokens al día; si se agota a mitad de la ejecución, los documentos restantes quedan como errores con un 429, y hay que descontarlos al leer el resumen.
 

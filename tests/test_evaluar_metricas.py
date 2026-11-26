@@ -185,3 +185,55 @@ def test_con_precios_calcula_el_coste(sample_spy, capsys):
     )
 
     assert "USD la muestra" in capsys.readouterr().out
+
+
+def _model_test_row(input_tokens):
+    """Fila de prueba del modelo correcta, rápida y con `input_tokens` de entrada."""
+    return {
+        "real_type": "bill",
+        "predicted_type": "bill",
+        "json_valid": True,
+        "error_stage": "",
+        "classification_latency_s": 1.0,
+        "extraction_latency_s": 1.0,
+        "input_tokens": input_tokens,
+        "output_tokens": 0,
+    }
+
+
+def _verdict(capsys, rows, input_price=None, output_price=None):
+    evaluar_metricas._print_model_test_summary(
+        rows, "modelo-de-prueba", input_price, output_price
+    )
+    [line] = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("Objetivos de calidad:")
+    ]
+    return line.removeprefix("Objetivos de calidad: ")
+
+
+def test_sin_precios_los_objetivos_quedan_sin_comprobar(capsys):
+    verdict = _verdict(capsys, [_model_test_row(10_000)])
+
+    assert verdict == "SIN COMPROBAR: falta el coste"
+
+
+def test_sin_precios_y_fallando_la_calidad_no_se_cumplen(capsys):
+    row = _model_test_row(10_000) | {"json_valid": False}
+
+    assert _verdict(capsys, [row]) == "NO CUMPLIDOS"
+
+
+def test_un_coste_de_mas_de_10_usd_no_cumple_los_objetivos(capsys):
+    # 10 000 tokens a 1,1 USD/M: 0,011 USD por imagen, 11 USD las 1000.
+    verdict = _verdict(capsys, [_model_test_row(10_000)], 1.1, 1.0)
+
+    assert verdict == "NO CUMPLIDOS"
+
+
+def test_un_coste_de_10_usd_o_menos_cumple_los_objetivos(capsys):
+    # 10 000 tokens a 1 USD/M: 0,01 USD por imagen, 10 USD las 1000.
+    verdict = _verdict(capsys, [_model_test_row(10_000)], 1.0, 1.0)
+
+    assert verdict == "CUMPLIDOS"
