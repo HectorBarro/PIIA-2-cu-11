@@ -28,14 +28,19 @@ flowchart TB
     GROQ{{"<b>API de Groq</b><br/>modelo de GROQ_MODEL"}}
 
     RAW[("data/raw/<br/>1000 JPEG +<br/>verdad original")]
+    PROFILES[("data/profiles/<br/>perfiles locales editables")]
+    OCR["RapidOCR local<br/>texto + coordenadas"]
     NB["Notebooks/<br/>limpieza_datos.ipynb"]
     PROC[("data/processed/<br/>verdad limpia")]
     OUT[("output/<br/>reportes CSV")]
 
-    U -- "imagen JPEG, correcciones,<br/>preguntas" --> APP
+    U -- "imagen/PDF, perfiles,<br/>correcciones, preguntas" --> APP
     APP <--> SES
     APP -- "descargas" --> FILES
     APP -- "llama a sus funciones" --> SRC
+    APP --> OCR
+    APP <--> PROFILES
+    OCR -- "bloques OCR" --> APP
     EQ -- "ejecuta" --> SCR
     SCR -- "misma tubería que la app" --> SRC
     SRC -- "imagen o JSON + prompt<br/>→ respuesta JSON" --> GROQ
@@ -48,11 +53,9 @@ flowchart TB
 
 La persona usuaria solo trata con la app, y el equipo lanza la evaluación
 aparte. La app y el script usan la misma lógica de `src/`, que es la única que
-llama a Groq. También es `src/` quien localiza el dataset y lee la verdad de
-referencia; la app solo lee del disco la imagen que se elige, con la ruta que
-le da `ingesta.load_dataset()`. Nada se guarda en una base de datos: el estado
-de cada documento vive en la sesión de Streamlit, y los reportes, en
-`output/`.
+llama a Groq. Los ficheros subidos se procesan en memoria; los perfiles solo se
+guardan localmente cuando la persona lo confirma. El estado de cada documento
+vive en la sesión de Streamlit, y los reportes, en `output/`.
 
 ### Componentes de `src/`
 
@@ -65,6 +68,8 @@ flowchart LR
         subgraph APOYO["Apoyo a la interfaz"]
             TAB["tablas.py<br/>JSON ↔ tablas"]
             EXP["exportacion.py<br/>JSON, CSV, Excel"]
+            OCR["localizacion.py<br/>OCR + cajas"]
+            PRF["perfiles.py<br/>perfiles → JSON Schema"]
         end
         subgraph CONSULTA["Fachada de la app"]
             INT["integraciones.py<br/>procesar, preguntar,<br/>campo adicional"]
@@ -90,6 +95,8 @@ flowchart LR
     APP --> EXP
     APP --> INT
     APP --> ING
+    APP --> OCR
+    APP --> PRF
     APP --> MET
     APP --> MSG
     SCR --> PIPE
@@ -99,6 +106,7 @@ flowchart LR
     INT --> MSG
     INT --> PIPE
     INT --> ING
+    INT --> PRF
     EXP --> TAB
     INT -- "preguntas,<br/>campo adicional" --> CLI
     TAB --> VAL
@@ -108,6 +116,7 @@ flowchart LR
     CLI --> ESQ
     CLI --> PRO
     CLI --> GROQ
+    PRF --> ESQ
 ```
 
 Solo `cliente.py` tiene una flecha hacia Groq: ni la app, ni el script, ni el
@@ -120,29 +129,31 @@ detalle de cada uno está en la tabla siguiente.
 
 | Componente | Responsabilidad | Recibe | Produce |
 |---|---|---|---|
-| **App Streamlit** (`src/app.py`) | Solo la presentación. Carga la imagen, la muestra, lanza el procesamiento, enseña tipo, validación y entidades en tablas editables, deja marcar el resultado como validado, ofrece el chat, el campo adicional, las descargas y el último reporte de métricas. Lee `.env` al arrancar. | Imagen JPEG subida (solo `.jpg` y `.jpeg`, comprobado por el contenido con `ingesta.is_jpeg()`) o elegida del dataset, ediciones en tablas, preguntas. | Llamadas a `integraciones.py`, `tablas.py`, `exportacion.py`, `ingesta.py`, `mensajes.py` y `metricas.py`. Pantallas y descargas. |
+| **App Streamlit** (`src/app.py`) | Presentación para el dataset médico y documentos propios: selección y edición de perfiles, PDF multipágina, extracción, revisión, chat y exportación. | Imágenes JPEG/PNG o PDF, campos de perfil, datos editados y preguntas. | Llamadas a OCR, perfiles, integraciones, validación y exportación. |
 | **Estado de sesión** (`st.session_state`) | Guarda por documento el resultado del modelo con sus campos adicionales (`document_results`), la revisión humana con el JSON corregido, la marca de validación y la copia del último JSON validado (`document_reviews`), y el historial del chat (`chat_histories`). No hay base de datos: todo vive solo durante la sesión. | Lo que escribe la app. | Lo que lee la app al repintarse. |
-| **Integraciones** (`integraciones.py`) | Fachada entre la interfaz y la lógica. `procesar_documento()` convierte la imagen y llama a la tubería. `responder_pregunta()` y `extraer_campo_adicional()` llaman al cliente y comprueban la respuesta. Los fallos del procesamiento vuelven traducidos al castellano por `mensajes.py`; los de la consulta y el campo adicional salen como `ErrorProcesamiento` con la etapa y el texto del error, que puede incluir el original de Groq. | Bytes de la imagen, pregunta, historial, JSON validado. | `ResultadoProcesamiento` (tipo, entidades, validación, latencias, error) y `ResultadoPregunta` (respuesta, evidencias, cambios). |
+| **Integraciones** (`integraciones.py`) | Fachada: conserva el procesamiento médico, valida las propuestas de perfil y las extracciones OCR, y responde preguntas sobre JSON de cualquier perfil. | Perfil, bloques OCR, pregunta, historial, JSON validado. | Datos validados, referencias OCR y `ResultadoPregunta`. |
 | **Tubería** (`pipeline.py`) | Procesa un documento en serie: clasifica, extrae con el esquema del tipo y valida. Registra en qué etapa falla (`classification` o `extraction`). La usan la app y el script, así que los dos procesan igual. | `ModelClient` y la imagen como *data URL*. | `DocumentResult`. |
 | **Cliente del modelo** (`cliente.py`) | La única pieza que habla con Groq. Lee `GROQ_API_KEY` y `GROQ_MODEL` del entorno, pide `json_object` con `temperature=0`, reintenta los fallos transitorios (hasta 5 intentos, respetando `retry-after`) y, si la respuesta no cumple el esquema, le devuelve al modelo sus errores para que la corrija (hasta 3 llamadas). Mide latencia y tokens. | Mensajes de `prompts.py` y el esquema que debe cumplir la respuesta. | `ModelResponse` (contenido, latencia, tokens, intentos) o `ModelError` (tipo de fallo, código HTTP, código de error de Groq y, si lo hay, el texto rechazado). |
 | **Prompts** (`prompts.py`) | Construye las peticiones: clasificación (`bill`, `discharge_summary`), extracción con el esqueleto del esquema, preguntas y campo adicional. Fija `PROMPT_VERSION` para poder comparar evaluaciones. | Imagen, tipo documental, contexto JSON, pregunta. | Lista de mensajes y esquema de la respuesta. |
+| **Perfiles** (`perfiles.py`) | Valida rutas editables y genera el esquema JSON para grupos, campos y listas repetibles. Carga perfiles médicos iniciales y persiste perfiles personalizados solo tras confirmación. | Definición del perfil. | `DocumentProfile` y JSON Schema Draft 2020-12. |
+| **OCR y localización** (`localizacion.py`) | Reconoce bloques localmente, conservando texto, página, ID estable y caja; asocia evidencias y dibuja cajas. | Imágenes de página y referencias de bloque. | Texto OCR y cajas en coordenadas de píxel. |
 | **Esquemas** (`src/Hospital_Bill.json`, `src/Discharge_Summary.json`) | Definen los campos de cada tipo, con los mismos campos que la verdad limpia. Ver el [ADR de esquemas](decisions/esquemas-extraccion-documental.md). | — | JSON Schema Draft 2020-12. |
 | **Validación** (`validacion.py`) | Comprueba que el JSON de extracción es válido según su esquema y lista los campos ausentes (`null` o lista vacía). | Tipo documental y texto JSON. | `ValidationResult` (válido, errores, campos ausentes, datos). |
 | **Mensajes de error** (`mensajes.py`) | Traduce cada fallo, según su etapa, el código HTTP y el código de error de Groq, a qué ha pasado y qué hacer, en castellano. El texto técnico se conserva aparte. | Etapa, tipo de error, código HTTP y código de Groq. | `UserMessage`. |
 | **Revisión** (`revision.py`) | Calcula qué campos cambió la persona respecto a lo que extrajo el modelo, para que el chat lo diga. Los cambios no se envían a Groq. | JSON del modelo y JSON validado. | Lista de `EntityChange`. |
 | **Tablas** (`tablas.py`) | Convierte el JSON en las tablas que se editan en la app y las tablas editadas de vuelta a JSON, validándolo contra el esquema. | Tipo documental y JSON o tablas. | `DataFrame` por sección o JSON y su validación. |
 | **Exportación** (`exportacion.py`) | Genera en memoria los ficheros de descarga del resultado corregido. | Nombre del documento, tipo, entidades editadas y marca de validación. | Bytes de `.json`, `.csv` y `.xlsx`. |
-| **Ingesta** (`ingesta.py`) | Lee las imágenes de `data/raw/` con su verdad limpia de `data/processed/`, toma muestras equilibradas por tipo con semilla fija (el script usa 42) y convierte imágenes a *data URL*. | Rutas del dataset. | Lista de `Document` y *data URLs*. |
+| **Ingesta** (`ingesta.py`) | Lee el dataset, valida JPEG/PNG/PDF y renderiza los PDF como imágenes de página. | Rutas del dataset o bytes subidos. | Lista de `Document` o imágenes de página. |
 | **Métricas** (`metricas.py`) | Compara la extracción con la verdad limpia campo a campo, resume los reportes y localiza el último de `output/`. | JSON de referencia y predicho, CSV de `output/`. | `ExtractionMetrics`, `MetricsSummary`, `MetricsReport`. |
 | **Evaluación** (`script/evaluar_metricas.py`) | Procesa una muestra del dataset con la misma tubería que la app, llamando a Groq una vez por documento. Guarda dos CSV e imprime un resumen con el coste estimado y si se cumplen los objetivos de calidad. | Muestra de `ingesta.py`, precios por millón de tokens. | `output/metricas_*.csv` y `output/prueba_modelo_*.csv`. |
 | **Limpieza de la verdad** (`Notebooks/limpieza_datos.ipynb`) | Quita de la verdad original los campos que no se ven en las imágenes de su tipo. Se ejecuta una vez y cada vez que cambia un esquema. | CSV de `data/raw/`, que no se modifica. | CSV de `data/processed/`. |
-| **API de Groq** (externa) | Ejecuta el modelo multimodal. | Mensajes con la imagen y el prompt. | Objeto JSON y uso de tokens, o un error HTTP. |
+| **API de Groq** (externa) | Ejecuta el modelo seleccionado. | Imagen del flujo médico o bloques OCR, perfil, JSON y pregunta del flujo genérico. | Objeto JSON y uso de tokens, o un error HTTP. |
 
 ## Flujo entre componentes
 
-### 1. Procesar un documento ([`prototipo-streamlit`](specs/prototipo-streamlit.md), [`validacion-extraccion`](specs/validacion-extraccion.md))
+### 1. Procesar un documento del dataset médico ([`prototipo-streamlit`](specs/prototipo-streamlit.md), [`validacion-extraccion`](specs/validacion-extraccion.md))
 
-1. La persona sube una imagen o elige una del dataset. La app pasa sus bytes a
+1. La persona elige una imagen del dataset. La app pasa sus bytes a
    `integraciones.procesar_documento()`.
 2. Integraciones la convierte en *data URL* (`ingesta.image_to_data_url`) y
    llama a `pipeline.process_document()`.
@@ -160,20 +171,35 @@ detalle de cada uno está en la tabla siguiente.
    `mensajes.py`, y la app muestra ese mensaje en castellano y deja plegado el
    texto técnico.
 
+### 1b. Procesar documentos con perfiles
+
+1. La persona sube una imagen JPEG/PNG o un PDF. `ingesta.render_document_pages()`
+   valida el contenido y convierte cada página PDF a PNG.
+2. `localizacion.recognize_pages()` ejecuta RapidOCR local y asigna a cada bloque
+   un ID estable, número de página, texto y caja.
+3. La persona selecciona un perfil o pide una propuesta basada en los bloques
+   OCR. Puede editar campos, grupos y tipos; solo se guarda al confirmar en
+   `data/profiles/`.
+4. `cliente.ModelClient.extract_with_profile()` envía los bloques y el esquema
+   JSON derivado del perfil a Groq. La respuesta incluye datos y referencias a
+   IDs OCR; `integraciones.extraer_con_perfil()` valida el esquema y rechaza
+   referencias a bloques inexistentes.
+5. La app conserva páginas, bloques y datos en la sesión. Las consultas usan
+   el mismo flujo de rutas JSON del documento médico; las referencias de bloque
+   permiten dibujar cajas en la página correspondiente.
+
 ### 2. Corregir, validar y exportar ([`edicion-exportacion`](specs/edicion-exportacion.md))
 
-1. La persona edita las tablas. `tablas.tables_to_entities()` las devuelve a
-   JSON y `tablas.validate_tables()` las valida con el mismo esquema.
+1. La persona edita las tablas médicas o el JSON genérico. Ambos se validan
+   contra el esquema correspondiente.
 2. «Marcar como validado» solo se activa si el JSON editado cumple el
    esquema. Al pulsarlo, la app guarda una copia en la sesión
    (`validated_entities`) como «último JSON validado», junto al original del
    modelo. Cualquier edición posterior quita la marca, pero la copia se
    conserva hasta la siguiente validación.
-3. Las descargas llaman a `exportacion.to_json_bytes`, `to_csv_bytes` y
-   `to_excel_bytes` con el JSON editado, esté o no validado. Solo se activan si
-   cumple el esquema, y el JSON exportado indica en `validated_by_human` si lo
-   validó una persona. Los ficheros se generan en memoria y no se guardan en el
-   servidor.
+3. Las descargas del flujo médico ofrecen JSON, CSV y Excel; los perfiles
+   genéricos, JSON y CSV. Solo se activan si los datos cumplen el perfil. El
+   JSON indica `validated_by_human`; los ficheros se generan en memoria.
 
 ### 3. Preguntar sobre el documento ([`consulta-documento`](specs/consulta-documento.md))
 

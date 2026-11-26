@@ -1,12 +1,21 @@
 """Puntos de conexión entre la interfaz y los servicios de procesamiento."""
 
 import json
+import re
 from functools import lru_cache
 from typing import Literal, NotRequired, TypedDict
+
+from jsonschema import Draft202012Validator, FormatChecker
 
 from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.ingesta import image_to_data_url
 from procesamiento_documental.mensajes import UserMessage, model_error_message
+from procesamiento_documental.perfiles import (
+    DocumentProfile,
+    ProfileError,
+    profile_schema,
+    propose_profile_id,
+)
 from procesamiento_documental.pipeline import process_document
 from procesamiento_documental.prompts import DOCUMENT_TYPES
 from procesamiento_documental.revision import EntityChange, entity_changes
@@ -68,6 +77,133 @@ class ErrorProcesamiento(RuntimeError):
     def __init__(self, etapa: str, detalle: str) -> None:
         self.etapa = etapa
         super().__init__(f"Error en {etapa}: {detalle}")
+
+
+def proponer_perfil(
+    client: ModelClient, ocr_blocks: list[dict[str, object]]
+) -> DocumentProfile:
+    """Convierte una propuesta del modelo en un perfil validado y aún no guardado."""
+    try:
+        response = client.propose_profile_fields(ocr_blocks)
+    except ModelError as error:
+        raise ErrorProcesamiento("propuesta de perfil", str(error)) from error
+    try:
+        proposal = json.loads(response.content)
+        if (
+            not isinstance(proposal, dict)
+            or not isinstance(proposal.get("name"), str)
+            or not isinstance(proposal.get("fields"), list)
+        ):
+            raise ValueError("La propuesta no contiene una lista de campos.")
+        profile_id = propose_profile_id(proposal.get("name", ""))
+        return DocumentProfile.from_dict(
+            {
+                "id": profile_id,
+                "name": proposal.get("name"),
+                "description": proposal.get("description", ""),
+                "fields": proposal["fields"],
+            }
+        )
+    except (json.JSONDecodeError, ProfileError, ValueError) as error:
+        raise ErrorProcesamiento(
+            "propuesta de perfil",
+            f"El modelo devolvió una propuesta no válida: {error}",
+        ) from error
+
+
+def extraer_con_perfil(
+    client: ModelClient,
+    profile: DocumentProfile,
+    ocr_blocks: list[dict[str, object]],
+) -> dict[str, object]:
+    """Extrae datos con un perfil y valida sus referencias a bloques OCR."""
+    try:
+        response = client.extract_with_profile(profile, ocr_blocks)
+    except ModelError as error:
+        raise ErrorProcesamiento("extracción", str(error)) from error
+    try:
+        result = json.loads(response.content)
+    except json.JSONDecodeError as error:
+        raise ErrorProcesamiento(
+            "extracción", "Groq no devolvió un JSON válido."
+        ) from error
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("data"), dict)
+        or not isinstance(result.get("evidence"), dict)
+    ):
+        raise ErrorProcesamiento(
+            "extracción", "La respuesta no contiene datos y evidencias válidos."
+        )
+
+    validator = Draft202012Validator(
+        profile_schema(profile), format_checker=FormatChecker()
+    )
+    errors = sorted(
+        validator.iter_errors(result["data"]), key=lambda item: item.json_path
+    )
+    if errors:
+        detail = "; ".join(
+            f"{error.json_path}: {error.message}" for error in errors[:5]
+        )
+        raise ErrorProcesamiento("validación", detail)
+
+    block_ids = {
+        block.get("block_id")
+        for block in ocr_blocks
+        if isinstance(block.get("block_id"), str)
+    }
+    evidence = result["evidence"]
+    for field_path, references in evidence.items():
+        if (
+            not isinstance(field_path, str)
+            or not _evidence_path_exists(result["data"], field_path)
+            or not isinstance(references, list)
+            or any(not isinstance(reference, str) for reference in references)
+            or not set(references).issubset(block_ids)
+        ):
+            raise ErrorProcesamiento(
+                "extracción",
+                "Groq devolvió referencias OCR que no pertenecen al documento.",
+            )
+    return {
+        "entities": result["data"],
+        "ocr_evidence": evidence,
+        "validation": validate_extraction_data(profile, result["data"]),
+        "extraction": response,
+    }
+
+
+def _evidence_path_exists(data: dict[str, object], path: str) -> bool:
+    value: object = data
+    for segment in path.split("."):
+        match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_-]*)(?:\[(\d+)\])?", segment)
+        if match is None or not isinstance(value, dict):
+            return False
+        key, index = match.groups()
+        if key not in value:
+            return False
+        value = value[key]
+        if index is not None:
+            if not isinstance(value, list) or int(index) >= len(value):
+                return False
+            value = value[int(index)]
+    return True
+
+
+def validate_extraction_data(profile: DocumentProfile, data: dict) -> ValidationResult:
+    """Valida datos ya decodificados contra el esquema del perfil."""
+    validator = Draft202012Validator(
+        profile_schema(profile), format_checker=FormatChecker()
+    )
+    errors = sorted(validator.iter_errors(data), key=lambda item: item.json_path)
+    messages = [f"{error.json_path}: {error.message}" for error in errors]
+    return ValidationResult(
+        is_valid=not messages,
+        data=data,
+        errors=messages,
+        missing_fields=[],
+    )
 
 
 _MISSING = object()
@@ -301,16 +437,19 @@ def _question_context(
     if (
         not isinstance(resultado, dict)
         or not isinstance(resultado.get("entities"), dict)
-        or resultado.get("document_type") not in DOCUMENT_TYPES
+        or not isinstance(resultado.get("document_type"), str)
     ):
         raise ErrorProcesamiento(
             "consulta", "Procesa correctamente el documento antes de consultarlo."
         )
-    return {
+    context = {
         "document_type": resultado["document_type"],
         "entities": resultado["entities"],
         "additional_fields": resultado.get("additional_fields", {}),
     }
+    if isinstance(resultado.get("profile_name"), str):
+        context["profile_name"] = resultado["profile_name"]
+    return context
 
 
 def _validate_question_response(
@@ -542,7 +681,7 @@ def _format_value(value: object) -> str:
 def _context_value(context: dict[str, object], source: str, field: str) -> object:
     """Resuelve una ruta citada por el modelo dentro del JSON entregado."""
     if source == "metadata":
-        if field == "document_type":
+        if field in {"document_type", "profile_name"}:
             return context.get(field, _MISSING)
         return _MISSING
     if source == "additional_fields":

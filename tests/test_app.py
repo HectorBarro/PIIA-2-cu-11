@@ -1,17 +1,24 @@
 """Pruebas de arranque de la interfaz, sin llamadas a Groq."""
 
+import io
 import json
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 import streamlit as st
+from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 from procesamiento_documental.cliente import ModelResponse
 from procesamiento_documental.ingesta import load_dataset
 from procesamiento_documental.mensajes import model_error_message
 from procesamiento_documental.metricas import METRICS_FIELDS, MetricsReport
+from procesamiento_documental.perfiles import (
+    DocumentProfile,
+    ProfileField,
+    ProfileStore,
+)
 from procesamiento_documental.validacion import validate_extraction
 
 APP_PATH = Path(__file__).resolve().parents[1] / "src" / "app.py"
@@ -107,6 +114,94 @@ def test_processing_runs_ocr_once_and_saves_its_lines(app, monkeypatch):
         assert not app.exception
         assert app.session_state["document_ocr"][key]["lines"] == [line]
         assert calls == [line]
+    finally:
+        st.cache_resource.clear()
+
+
+def test_uploaded_pdf_uses_selected_generic_profile_and_ocr_evidence(
+    app, monkeypatch, tmp_path
+):
+    profile_store_init = ProfileStore.__init__
+    monkeypatch.setattr(
+        ProfileStore,
+        "__init__",
+        lambda self, directory=None: profile_store_init(self, tmp_path),
+    )
+    ProfileStore().save(
+        DocumentProfile(
+            id="account-document",
+            name="Documento de cuenta",
+            description="",
+            fields=(ProfileField(path="account.owner", required=True),),
+        )
+    )
+
+    class ProfileClient:
+        def extract_with_profile(self, _profile, _blocks):
+            return ModelResponse(
+                '{"data":{"account":{"owner":"Alex"}},'
+                '"evidence":{"account.owner":["p1-b1"]}}',
+                0.2,
+                20,
+                4,
+                1,
+            )
+
+    profile_client = ProfileClient()
+    monkeypatch.setattr(
+        "procesamiento_documental.cliente.ModelClient.from_env",
+        classmethod(lambda _cls: profile_client),
+    )
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.recognize_pages",
+        lambda _pages: [
+            {
+                "block_id": "p1-b1",
+                "page": 1,
+                "text": "Account holder Alex",
+                "box": (1, 2, 20, 10),
+                "confidence": 0.9,
+            }
+        ],
+    )
+    output = io.BytesIO()
+    Image.new("RGB", (20, 20), color="white").save(output, format="PDF")
+    st.cache_resource.clear()
+
+    try:
+        app.run()
+        app.radio[0].set_value("Subir documentos").run()
+        app.file_uploader[0].set_value(
+            ("account.pdf", output.getvalue(), "application/pdf")
+        ).run()
+        next(
+            selector
+            for selector in app.selectbox
+            if selector.label == "Perfil documental"
+        ).set_value("account-document").run()
+        _button(app, "Procesar documento").click().run()
+
+        assert not app.exception
+        result = next(
+            result
+            for key, result in app.session_state["document_results"].items()
+            if key.startswith("upload:")
+        )
+        assert result["profile_id"] == "account-document"
+        assert result["entities"] == {"account": {"owner": "Alex"}}
+        assert result["ocr_evidence"] == {"account.owner": ["p1-b1"]}
+        assert (
+            len(
+                app.session_state["document_ocr"][
+                    next(
+                        key
+                        for key in app.session_state["document_ocr"]
+                        if key.startswith("upload:")
+                    )
+                ]["pages"]
+            )
+            == 1
+        )
     finally:
         st.cache_resource.clear()
 

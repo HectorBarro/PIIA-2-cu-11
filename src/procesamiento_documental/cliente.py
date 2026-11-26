@@ -11,6 +11,12 @@ import groq
 import httpx
 from jsonschema import Draft202012Validator, FormatChecker
 
+from procesamiento_documental.perfiles import (
+    DocumentProfile,
+    ProfileError,
+    ProfileStore,
+    profile_schema,
+)
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
     DOCUMENT_TYPE_DISCHARGE_SUMMARY,
@@ -20,6 +26,8 @@ from procesamiento_documental.prompts import (
     build_classification_request,
     build_extraction_request,
     build_format_retry_prompt,
+    build_profile_extraction_request,
+    build_profile_fields_request,
     build_question_request,
 )
 
@@ -288,6 +296,23 @@ class ModelClient:
         )
         return self.complete(messages, schema)
 
+    def propose_profile_fields(
+        self, ocr_blocks: list[dict[str, object]]
+    ) -> ModelResponse:
+        """Propone campos semánticos desde el texto y layout detectados por OCR."""
+        messages, schema = build_profile_fields_request(ocr_blocks)
+        return self.complete(messages, schema)
+
+    def extract_with_profile(
+        self, profile: DocumentProfile, ocr_blocks: list[dict[str, object]]
+    ) -> ModelResponse:
+        """Extrae datos y referencias OCR usando el esquema del perfil seleccionado."""
+        data_schema = profile_schema(profile)
+        messages, response_schema = build_profile_extraction_request(
+            profile, ocr_blocks, data_schema
+        )
+        return self.complete(messages, response_schema)
+
     def answer_question(
         self,
         context: dict[str, object],
@@ -316,11 +341,11 @@ class ModelClient:
 
 
 def load_extraction_schema(document_type: str) -> dict:
-    """Lee el esquema JSON de extracción del tipo documental."""
-    if document_type not in SCHEMA_PATHS:
-        raise ValueError(f"Unsupported document type: {document_type!r}")
-    with SCHEMA_PATHS[document_type].open(encoding="utf-8") as schema_file:
-        return json.load(schema_file)
+    """Genera o lee el esquema del perfil documental solicitado."""
+    try:
+        return profile_schema(ProfileStore().get(document_type))
+    except ProfileError as error:
+        raise ValueError(f"Unsupported document type: {document_type!r}") from error
 
 
 def parse_classification(content: str) -> str:

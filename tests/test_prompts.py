@@ -73,9 +73,9 @@ def test_question_request_uses_semantically_matching_additional_fields():
         in (messages[1]["content"])
     )
     assert "Search both" in messages[0]["content"]
-    assert "Lilavati Hospital" in messages[0]["content"]
+    assert "Lilavati Hospital" in messages[1]["content"]
     assert "metadata.document_type" in messages[0]["content"]
-    assert "entities.financials.total_charges" in messages[0]["content"]
+    assert "financials.total_charges" in messages[0]["content"]
 
 
 def test_batch_question_request_sends_only_questions_and_its_schema():

@@ -2,11 +2,15 @@
 
 import base64
 import csv
+import io
 import json
 import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+
+import pypdfium2 as pdfium
+from PIL import Image, UnidentifiedImageError
 
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
@@ -32,6 +36,8 @@ DATASET_LAYOUT: Final = {
 
 JPEG_SIGNATURE: Final = b"\xff\xd8\xff"
 PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+PDF_SIGNATURE: Final = b"%PDF-"
+MAX_DOCUMENT_PAGES: Final = 100
 
 
 @dataclass(frozen=True)
@@ -110,6 +116,49 @@ def sample_documents(
 def is_jpeg(image: bytes) -> bool:
     """Dice si el contenido es un JPEG, por su firma y no por la extensión."""
     return image.startswith(JPEG_SIGNATURE)
+
+
+def is_supported_document(content: bytes) -> bool:
+    """Dice si el contenido es una imagen admitida o un documento PDF."""
+    return content.startswith((JPEG_SIGNATURE, PNG_SIGNATURE, PDF_SIGNATURE))
+
+
+def render_document_pages(content: bytes) -> list[bytes]:
+    """Valida un documento y devuelve sus páginas como imágenes PNG/JPEG."""
+    if content.startswith(PDF_SIGNATURE):
+        return _render_pdf_pages(content)
+    if not is_supported_document(content):
+        raise ValueError("El documento debe ser una imagen JPEG/PNG o un PDF.")
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.verify()
+    except (ImportError, OSError, UnidentifiedImageError) as error:
+        raise ValueError("No se pudo leer la imagen del documento.") from error
+    return [content]
+
+
+def _render_pdf_pages(content: bytes) -> list[bytes]:
+    try:
+        document = pdfium.PdfDocument(content)
+    except (pdfium.PdfiumError, OSError) as error:
+        raise ValueError(f"No se pudo leer el PDF: {error}") from error
+    if len(document) == 0:
+        raise ValueError("El PDF no contiene páginas.")
+    if len(document) > MAX_DOCUMENT_PAGES:
+        raise ValueError(f"El PDF supera el límite de {MAX_DOCUMENT_PAGES} páginas.")
+
+    pages = []
+    try:
+        for page in document:
+            image = page.render(scale=2).to_pil()
+            buffer = io.BytesIO()
+            image.save(buffer, format="PNG")
+            pages.append(buffer.getvalue())
+    except (pdfium.PdfiumError, OSError, ValueError) as error:
+        raise ValueError(f"No se pudo renderizar el PDF: {error}") from error
+    finally:
+        document.close()
+    return pages
 
 
 def image_to_data_url(image: bytes) -> str:

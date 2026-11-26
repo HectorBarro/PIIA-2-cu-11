@@ -16,6 +16,8 @@ from rapidocr_onnxruntime import RapidOCR
 class OCRLine(TypedDict):
     """Una línea reconocida y su caja en coordenadas de píxel."""
 
+    block_id: str
+    page: int
     text: str
     box: tuple[int, int, int, int]
     confidence: float
@@ -35,8 +37,10 @@ def _ocr_engine() -> RapidOCR:
     return RapidOCR()
 
 
-def recognize_image(image_bytes: bytes) -> list[OCRLine]:
+def recognize_image(image_bytes: bytes, *, page_number: int = 1) -> list[OCRLine]:
     """Reconoce líneas en una imagen y conserva sus cajas originales."""
+    if page_number < 1:
+        raise ValueError("page_number debe ser al menos 1.")
     try:
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     except (UnidentifiedImageError, OSError) as error:
@@ -57,7 +61,7 @@ def recognize_image(image_bytes: bytes) -> list[OCRLine]:
         raise ErrorOCR("El motor OCR devolvió una respuesta inesperada.")
 
     lines = []
-    for raw_line in raw_lines:
+    for line_index, raw_line in enumerate(raw_lines, start=1):
         try:
             points, text, confidence = raw_line
             coordinates = np.asarray(points, dtype=float)
@@ -79,12 +83,25 @@ def recognize_image(image_bytes: bytes) -> list[OCRLine]:
             continue
         lines.append(
             {
+                "block_id": f"p{page_number}-b{line_index}",
+                "page": page_number,
                 "text": text.strip(),
                 "box": (int(left), int(top), int(right), int(bottom)),
                 "confidence": score,
             }
         )
     return lines
+
+
+def recognize_pages(pages: list[bytes]) -> list[OCRLine]:
+    """Reconoce varias páginas y conserva IDs estables para sus bloques OCR."""
+    if not pages:
+        raise ValueError("El documento debe contener al menos una página.")
+    return [
+        line
+        for page_number, image_bytes in enumerate(pages, start=1)
+        for line in recognize_image(image_bytes, page_number=page_number)
+    ]
 
 
 def locate_evidence(
@@ -96,6 +113,14 @@ def locate_evidence(
     for item in evidence:
         field = item.get("field")
         if not isinstance(field, str):
+            continue
+        block_ids = item.get("block_ids")
+        if isinstance(block_ids, list):
+            matched = {line["box"] for line in lines if line["block_id"] in block_ids}
+            if matched:
+                boxes.update(matched)
+            else:
+                unresolved.append(field)
             continue
         values = _evidence_values(item)
         matched = set()

@@ -16,12 +16,19 @@ from procesamiento_documental.exportacion import (
     to_excel_bytes,
     to_json_bytes,
 )
-from procesamiento_documental.ingesta import is_jpeg, load_dataset
+from procesamiento_documental.ingesta import (
+    is_jpeg,
+    is_supported_document,
+    load_dataset,
+    render_document_pages,
+)
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
     IntegracionPendienteError,
     extraer_campo_adicional,
+    extraer_con_perfil,
     procesar_documento,
+    proponer_perfil,
     responder_pregunta,
 )
 from procesamiento_documental.localizacion import (
@@ -29,6 +36,7 @@ from procesamiento_documental.localizacion import (
     draw_evidence_boxes,
     locate_evidence,
     recognize_image,
+    recognize_pages,
 )
 from procesamiento_documental.mensajes import (
     IMAGE_ERROR_MESSAGE,
@@ -36,6 +44,11 @@ from procesamiento_documental.mensajes import (
     model_error_message,
 )
 from procesamiento_documental.metricas import load_latest_metrics, summarize_metrics
+from procesamiento_documental.perfiles import (
+    DocumentProfile,
+    ProfileError,
+    ProfileStore,
+)
 from procesamiento_documental.pipeline import STAGE_CLASSIFICATION, STAGE_EXTRACTION
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
@@ -48,6 +61,7 @@ from procesamiento_documental.tablas import (
     entities_to_tables,
     validate_tables,
 )
+from procesamiento_documental.validacion import validate_extraction
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "output"
@@ -121,8 +135,23 @@ def _dataset_documents() -> dict[str, list[str]]:
     return documents
 
 
+def _pages_for_document(document_key: str, content: bytes) -> list[bytes]:
+    """Renderiza y conserva las páginas solo en la sesión del documento."""
+    pages_by_document = st.session_state.setdefault("document_pages", {})
+    if document_key not in pages_by_document:
+        pages_by_document[document_key] = render_document_pages(content)
+    return pages_by_document[document_key]
+
+
 def _format_document_type(document_type: object) -> str:
-    return DOCUMENT_TYPE_LABELS.get(document_type, "Sin clasificar")
+    if document_type in DOCUMENT_TYPE_LABELS:
+        return DOCUMENT_TYPE_LABELS[document_type]
+    if isinstance(document_type, str):
+        try:
+            return ProfileStore().get(document_type).name
+        except ProfileError:
+            pass
+    return "Sin clasificar"
 
 
 def _review(document_key: str, result: dict) -> dict:
@@ -236,6 +265,221 @@ def _show_review(document_key: str, document_name: str, result: dict) -> None:
         st.json(validation.data)
 
 
+def _show_profile_review(document_key: str, document_name: str, result: dict) -> None:
+    """Edición JSON genérica para un perfil sin tablas específicas del dominio."""
+    profile = ProfileStore().get(result["profile_id"])
+    review = _review(document_key, result)
+    editor_key = f"profile-json:{review['id']}"
+    edited_json = st.text_area(
+        "JSON editable",
+        json.dumps(review["entities"], ensure_ascii=False, indent=2),
+        key=editor_key,
+        height=320,
+        on_change=_set_validated,
+        args=(document_key, False),
+    )
+    try:
+        edited_entities = json.loads(edited_json)
+    except json.JSONDecodeError as error:
+        validation = None
+        st.warning(f"El JSON no es válido: {error}")
+    else:
+        if not isinstance(edited_entities, dict):
+            validation = None
+            st.warning("El resultado debe ser un objeto JSON.")
+        else:
+            review["entities"] = edited_entities
+            validation = validate_extraction(
+                profile.id, json.dumps(edited_entities, ensure_ascii=False)
+            )
+            if validation.is_valid:
+                st.success("El JSON cumple el perfil.")
+            else:
+                st.warning(
+                    "El JSON no cumple el perfil:\n"
+                    + "\n".join(f"- {error}" for error in validation.errors)
+                )
+
+    button_column, review_column = st.columns([1, 2], vertical_alignment="center")
+    button_column.button(
+        "Marcar como validado",
+        disabled=validation is None or not validation.is_valid,
+        on_click=_set_validated,
+        args=(document_key, True),
+        key=f"profile-validate:{review['id']}",
+    )
+    if review["validated"]:
+        review_column.success("Validado por una persona.")
+    elif validation is not None and validation.is_valid:
+        review_column.caption("Pendiente de validación humana.")
+    else:
+        review_column.caption("Corrige el JSON para poder validarlo.")
+
+    files = {}
+    if validation is not None and validation.is_valid:
+        files = {
+            "json": to_json_bytes(
+                document_name, profile.id, review["entities"], review["validated"]
+            ),
+            "csv": to_csv_bytes(review["entities"]),
+        }
+    export_columns = st.columns(2)
+    for column, (extension, label, mime) in zip(
+        export_columns,
+        (EXPORT_FORMATS[0], EXPORT_FORMATS[1]),
+        strict=True,
+    ):
+        column.download_button(
+            f"Descargar {label}",
+            files.get(extension, b""),
+            file_name=export_file_name(document_name, extension),
+            mime=mime,
+            disabled=extension not in files,
+            width="stretch",
+            key=f"profile-export:{review['id']}:{extension}",
+        )
+
+
+def _show_profile_editor(
+    profile: DocumentProfile, *, draft: bool = False, document_key: str | None = None
+) -> None:
+    """Editor explícito de campos del perfil; persiste solo al enviar el formulario."""
+    draft_key = document_key if draft else "saved"
+    form_key = f"profile-form:{profile.id}:{draft_key}"
+    with st.form(form_key):
+        profile_id = st.text_input(
+            "Id del perfil", value=profile.id, disabled=not draft
+        )
+        name = st.text_input("Nombre del perfil", value=profile.name)
+        description = st.text_area("Descripción del perfil", value=profile.description)
+        field_rows = pd.DataFrame(
+            [
+                {
+                    "path": field.path,
+                    "type": field.type,
+                    "required": field.required,
+                    "description": field.description,
+                }
+                for field in profile.fields
+            ],
+            columns=["path", "type", "required", "description"],
+        )
+        edited_fields = st.data_editor(
+            field_rows,
+            num_rows="dynamic",
+            hide_index=True,
+            width="stretch",
+            key=f"{form_key}:fields",
+            column_config={
+                "type": st.column_config.SelectboxColumn(
+                    "type",
+                    options=["string", "number", "integer", "boolean", "date"],
+                    required=True,
+                ),
+                "required": st.column_config.CheckboxColumn("required"),
+            },
+        )
+        saved = st.form_submit_button("Guardar perfil")
+    if not saved:
+        return
+
+    fields = []
+    for row in edited_fields.to_dict("records"):
+        path = row.get("path")
+        field_type = row.get("type")
+        field_description = row.get("description", "")
+        required = row.get("required", False)
+        if _is_blank(path) and _is_blank(field_description) and _is_blank(required):
+            continue
+        fields.append(
+            {
+                "path": "" if _is_blank(path) else str(path).strip(),
+                "type": field_type,
+                "required": False if _is_blank(required) else bool(required),
+                "description": (
+                    "" if _is_blank(field_description) else str(field_description)
+                ),
+            }
+        )
+    try:
+        updated_profile = DocumentProfile.from_dict(
+            {
+                "id": profile_id.strip(),
+                "name": name,
+                "description": description,
+                "fields": fields,
+            }
+        )
+        ProfileStore().save(updated_profile)
+    except ProfileError as error:
+        st.error(f"No se pudo guardar el perfil: {error}")
+        return
+
+    if draft:
+        st.session_state["profile_to_select"] = updated_profile.id
+        st.session_state.setdefault("profile_drafts", {}).pop(document_key, None)
+    st.success(f"Perfil «{updated_profile.name}» guardado.")
+    st.rerun()
+
+
+def _show_profile_setup(
+    document_key: str,
+    image_bytes: bytes,
+    profile_choice: str | None,
+    selected_profile: DocumentProfile | None,
+    client: ModelClient | None,
+) -> None:
+    """Permite proponer, editar y guardar perfiles antes de extraer datos."""
+    drafts = st.session_state.setdefault("profile_drafts", {})
+    if profile_choice == "__create_profile__":
+        draft_data = drafts.get(document_key)
+        if draft_data is not None:
+            draft = DocumentProfile.from_dict(draft_data)
+        else:
+            draft = None
+        if st.button(
+            "Proponer campos a partir del OCR",
+            disabled=client is None or not is_supported_document(image_bytes),
+            key=f"profile-propose:{document_key}",
+        ):
+            try:
+                with st.spinner("Leyendo el documento y proponiendo campos..."):
+                    pages = _pages_for_document(document_key, image_bytes)
+                    blocks = recognize_pages(pages)
+                    if not blocks:
+                        raise ErrorProcesamiento(
+                            "OCR", "No se detectó texto legible en el documento."
+                        )
+                    draft = proponer_perfil(client, blocks)
+            except (ErrorOCR, ErrorProcesamiento, ValueError) as error:
+                st.error(str(error))
+            else:
+                drafts[document_key] = draft.to_dict()
+                st.session_state.setdefault("document_ocr", {})[document_key] = {
+                    "pages": pages,
+                    "lines": blocks,
+                    "error": None,
+                }
+                st.rerun()
+        if draft is not None:
+            st.markdown("#### Revisa los campos propuestos")
+            _show_profile_editor(draft, draft=True, document_key=document_key)
+        return
+
+    if selected_profile is not None:
+        with st.expander("Editar campos de este perfil"):
+            _show_profile_editor(selected_profile)
+
+
+def _is_blank(value: object) -> bool:
+    return (
+        value is None
+        or value is pd.NA
+        or (isinstance(value, float) and pd.isna(value))
+        or (isinstance(value, str) and not value.strip())
+    )
+
+
 def _show_error(message: UserMessage, technical_detail: str) -> None:
     """Aviso de un fallo en castellano, con el texto técnico plegado aparte."""
     st.warning(f"{message.problem}\n\n**Qué hacer:** {message.action}", icon="⚠️")
@@ -256,7 +500,10 @@ def _show_result(document_key: str, document_name: str, result: dict) -> None:
 
     validation = result.get("validation")
     if isinstance(result.get("entities"), dict):
-        _show_review(document_key, document_name, result)
+        if result.get("profile_id"):
+            _show_profile_review(document_key, document_name, result)
+        else:
+            _show_review(document_key, document_name, result)
     elif validation is not None:
         errors = "\n".join(f"- {error}" for error in validation.errors)
         st.warning(f"El JSON extraído no cumple el esquema:\n{errors}")
@@ -347,31 +594,59 @@ def _show_evidence_image(
     ocr_result: dict[str, object] | None,
 ) -> None:
     """Muestra la imagen y resalta las regiones OCR asociadas a la respuesta."""
+    pages = (
+        ocr_result.get("pages", [image_bytes])
+        if isinstance(ocr_result, dict)
+        else [image_bytes]
+    )
+    if not isinstance(pages, list) or not pages:
+        pages = [image_bytes]
     if not isinstance(ocr_result, dict):
-        st.image(image_bytes, caption="Imagen del documento", width="stretch")
+        for page_number, page in enumerate(pages, start=1):
+            st.image(
+                page,
+                caption=f"Página {page_number}" if len(pages) > 1 else "Documento",
+                width="stretch",
+            )
         st.caption("No hay resultados OCR disponibles para este documento.")
         return
     if ocr_result.get("error"):
-        st.image(image_bytes, caption="Imagen del documento", width="stretch")
+        for page_number, page in enumerate(pages, start=1):
+            st.image(
+                page,
+                caption=f"Página {page_number}" if len(pages) > 1 else "Documento",
+                width="stretch",
+            )
         st.caption(f"No se pudo localizar el texto con OCR: {ocr_result['error']}")
         return
 
     lines = ocr_result.get("lines", [])
-    boxes, unresolved = locate_evidence(evidence, lines)
-    if boxes:
-        try:
-            annotated_image = draw_evidence_boxes(image_bytes, boxes)
-        except ErrorOCR as error:
-            st.image(image_bytes, caption="Imagen del documento", width="stretch")
-            st.caption(f"No se pudieron dibujar las cajas OCR: {error}")
+    for page_number, page in enumerate(pages, start=1):
+        page_lines = [line for line in lines if line.get("page", 1) == page_number]
+        page_boxes = set()
+        for item in evidence:
+            boxes, _ = locate_evidence([item], page_lines)
+            page_boxes.update(boxes)
+        if page_boxes:
+            try:
+                display_page = draw_evidence_boxes(page, sorted(page_boxes))
+            except ErrorOCR as error:
+                display_page = page
+                st.caption(f"No se pudieron dibujar las cajas OCR: {error}")
         else:
-            st.image(
-                annotated_image,
-                caption="Zonas del documento que respaldan la respuesta",
-                width="stretch",
-            )
-    else:
-        st.image(image_bytes, caption="Imagen del documento", width="stretch")
+            display_page = page
+        st.image(
+            display_page,
+            caption=(
+                f"Página {page_number} · evidencia resaltada"
+                if page_boxes
+                else f"Página {page_number}"
+                if len(pages) > 1
+                else "Documento"
+            ),
+            width="stretch",
+        )
+    _, unresolved = locate_evidence(evidence, lines)
     if unresolved:
         fields = ", ".join(f"`{field}`" for field in unresolved)
         st.caption(f"No se pudo localizar con fiabilidad en la imagen: {fields}.")
@@ -421,7 +696,7 @@ except (OSError, ValueError, KeyError) as error:
     dataset_error = str(error)
 
 st.title("Procesamiento documental")
-st.caption("Clasificación, extracción de datos y consulta de documentos médicos.")
+st.caption("Perfiles editables, extracción OCR y consulta de documentos.")
 if configuration_error:
     st.error(
         f"{configuration_error} Añádela al fichero `.env` de la raíz del proyecto "
@@ -439,6 +714,8 @@ with st.sidebar:
     document_key = None
     document_name = None
     image_bytes = None
+    profile_choice = None
+    selected_profile = None
 
     if source == "Dataset local":
         if dataset_error:
@@ -462,8 +739,8 @@ with st.sidebar:
             image_bytes = selected_path.read_bytes()
     else:
         uploaded_documents = st.file_uploader(
-            "Selecciona uno o varios documentos JPEG",
-            type=["jpg", "jpeg"],
+            "Selecciona uno o varios documentos (imagen o PDF)",
+            type=["jpg", "jpeg", "png", "pdf"],
             accept_multiple_files=True,
         )
         if uploaded_documents:
@@ -477,6 +754,35 @@ with st.sidebar:
             image_bytes = selected_upload.getvalue()
             image_hash = hashlib.sha256(image_bytes).hexdigest()
             document_key = f"upload:{image_hash}:{document_name}"
+            try:
+                available_profiles = ProfileStore().list_profiles()
+            except ProfileError as error:
+                st.error(f"No se pudieron cargar los perfiles: {error}")
+                available_profiles = []
+            profile_ids = [profile.id for profile in available_profiles]
+            profile_options = ["__create_profile__", *profile_ids]
+            if "profile_to_select" in st.session_state:
+                st.session_state["profile_choice"] = st.session_state.pop(
+                    "profile_to_select"
+                )
+            if st.session_state.get("profile_choice") not in profile_options:
+                st.session_state["profile_choice"] = "__create_profile__"
+            profile_choice = st.selectbox(
+                "Perfil documental",
+                profile_options,
+                key="profile_choice",
+                format_func=lambda profile_id: (
+                    "Proponer un perfil nuevo con OCR"
+                    if profile_id == "__create_profile__"
+                    else next(
+                        profile.name
+                        for profile in available_profiles
+                        if profile.id == profile_id
+                    )
+                ),
+            )
+            if profile_choice != "__create_profile__":
+                selected_profile = ProfileStore().get(profile_choice)
 
     st.divider()
     st.subheader("Métricas")
@@ -513,17 +819,49 @@ with document_tab:
         st.info("Selecciona un documento en el panel lateral para empezar.")
     else:
         st.subheader(document_name or "Documento")
-        image_is_jpeg = is_jpeg(image_bytes)
+        is_dataset_document = source == "Dataset local"
+        document_is_supported = (
+            is_jpeg(image_bytes)
+            if is_dataset_document
+            else is_supported_document(image_bytes)
+        )
+        try:
+            preview_pages = (
+                _pages_for_document(document_key, image_bytes)
+                if document_is_supported
+                else []
+            )
+            document_error = None
+        except ValueError as error:
+            preview_pages = []
+            document_error = str(error)
+
+        if not is_dataset_document and document_key is not None:
+            _show_profile_setup(
+                document_key,
+                image_bytes,
+                profile_choice,
+                selected_profile,
+                client,
+            )
 
         image_column, extraction_column = st.columns(2, gap="large")
         with image_column:
-            st.markdown("#### Imagen")
-            if image_is_jpeg:
-                st.image(image_bytes, width="stretch")
+            st.markdown("#### Documento")
+            if document_error:
+                st.error(document_error)
+            elif document_is_supported:
+                for page_number, page in enumerate(preview_pages, start=1):
+                    st.image(
+                        page,
+                        caption=f"Página {page_number}"
+                        if len(preview_pages) > 1
+                        else None,
+                        width="stretch",
+                    )
             else:
                 st.error(
-                    "El fichero no es un JPEG: su contenido no corresponde a una "
-                    "imagen JPEG, aunque tenga esa extensión."
+                    "El contenido no corresponde a una imagen JPEG/PNG o a un PDF."
                 )
 
         with extraction_column:
@@ -542,49 +880,101 @@ with document_tab:
         st.divider()
         process_column, status_column = st.columns([1, 3], vertical_alignment="center")
         with process_column:
+            profile_ready = is_dataset_document or selected_profile is not None
             process_clicked = st.button(
                 "Procesar documento",
                 type="primary",
                 width="stretch",
-                disabled=client is None or not image_is_jpeg,
+                disabled=(
+                    client is None
+                    or not document_is_supported
+                    or document_error is not None
+                    or not profile_ready
+                ),
             )
         with status_column:
             if process_clicked:
-                try:
-                    with st.spinner("Clasificando y extrayendo datos con Groq..."):
-                        processed_result = procesar_documento(client, image_bytes)
-                except ErrorProcesamiento as error:
-                    _show_error(IMAGE_ERROR_MESSAGE, str(error))
-                except Exception as error:
-                    # Un fallo que no es del modelo no debe romper la página: se
-                    # explica en castellano y el texto técnico queda plegado.
-                    _show_error(
-                        UNEXPECTED_ERROR_MESSAGE, f"{type(error).__name__}: {error}"
-                    )
+                processed_result = None
+                if is_dataset_document:
+                    try:
+                        with st.spinner("Clasificando y extrayendo datos con Groq..."):
+                            processed_result = procesar_documento(client, image_bytes)
+                    except ErrorProcesamiento as error:
+                        _show_error(IMAGE_ERROR_MESSAGE, str(error))
+                    except Exception as error:
+                        _show_error(
+                            UNEXPECTED_ERROR_MESSAGE,
+                            f"{type(error).__name__}: {error}",
+                        )
+                    else:
+                        ocr_results = st.session_state.setdefault("document_ocr", {})
+                        ocr_results.pop(document_key, None)
+                        if isinstance(processed_result.get("entities"), dict):
+                            try:
+                                with st.spinner("Localizando texto en la imagen..."):
+                                    lines = recognize_image(image_bytes)
+                            except ErrorOCR as error:
+                                ocr_results[document_key] = {
+                                    "pages": [image_bytes],
+                                    "lines": [],
+                                    "error": str(error),
+                                }
+                            else:
+                                ocr_results[document_key] = {
+                                    "pages": [image_bytes],
+                                    "lines": lines,
+                                    "error": None,
+                                }
                 else:
+                    try:
+                        with st.spinner("Aplicando OCR y extrayendo con el perfil..."):
+                            lines = recognize_pages(preview_pages)
+                            if not lines:
+                                raise ErrorProcesamiento(
+                                    "OCR",
+                                    "No se detectó texto legible en el documento.",
+                                )
+                            extraction_result = extraer_con_perfil(
+                                client, selected_profile, lines
+                            )
+                    except (ErrorOCR, ErrorProcesamiento, ValueError) as error:
+                        st.error(str(error))
+                        extraction_result = None
+                    if extraction_result is not None:
+                        response = extraction_result["extraction"]
+                        processed_result = {
+                            "document_type": selected_profile.id,
+                            "profile_id": selected_profile.id,
+                            "profile_name": selected_profile.name,
+                            "processing_seconds": response.latency_s,
+                            "entities": extraction_result["entities"],
+                            "validation": extraction_result["validation"],
+                            "classification": None,
+                            "extraction": response,
+                            "error": None,
+                            "error_stage": None,
+                            "additional_fields": {},
+                            "ocr_evidence": extraction_result["ocr_evidence"],
+                        }
+                        st.session_state.setdefault("document_ocr", {})[
+                            document_key
+                        ] = {
+                            "pages": preview_pages,
+                            "lines": lines,
+                            "error": None,
+                        }
+                if processed_result is not None or (
+                    not is_dataset_document and extraction_result is not None
+                ):
                     results = st.session_state.setdefault("document_results", {})
                     results[document_key] = processed_result
-                    ocr_results = st.session_state.setdefault("document_ocr", {})
-                    ocr_results.pop(document_key, None)
-                    if isinstance(processed_result.get("entities"), dict):
-                        try:
-                            with st.spinner("Localizando texto en la imagen..."):
-                                lines = recognize_image(image_bytes)
-                        except ErrorOCR as error:
-                            ocr_results[document_key] = {
-                                "lines": [],
-                                "error": str(error),
-                            }
-                        else:
-                            ocr_results[document_key] = {
-                                "lines": lines,
-                                "error": None,
-                            }
-                    # Un resultado nuevo se revisa desde cero.
                     st.session_state.get("document_reviews", {}).pop(document_key, None)
                     st.rerun()
             else:
-                st.caption("Pulsa el botón para clasificar y extraer los datos.")
+                if not is_dataset_document and selected_profile is None:
+                    st.caption("Selecciona o crea un perfil antes de extraer.")
+                else:
+                    st.caption("Pulsa el botón para extraer los datos.")
 
 with chat_tab:
     st.subheader("Consulta al documento")
@@ -597,7 +987,7 @@ with chat_tab:
     if not has_processed_document:
         st.info("Procesa correctamente el documento para habilitar las consultas.")
 
-    if has_processed_document:
+    if has_processed_document and not current_result.get("profile_id"):
         additional_fields = current_result.get("additional_fields", {})
         if isinstance(additional_fields, dict) and additional_fields:
             st.markdown("#### Campos adicionales extraídos")
@@ -679,7 +1069,26 @@ with chat_tab:
                     language="json",
                 )
                 if image_bytes is not None:
-                    _show_evidence_image(image_bytes, evidence, ocr_result)
+                    ocr_evidence = current_result.get("ocr_evidence", {})
+                    image_evidence = []
+                    for item in evidence:
+                        image_item = dict(item)
+                        if isinstance(ocr_evidence, dict):
+                            matching_evidence = [
+                                field_blocks
+                                for field_path, field_blocks in ocr_evidence.items()
+                                if field_path == item["field"]
+                                or field_path.startswith(f"{item['field']}.")
+                                or field_path.startswith(f"{item['field']}[")
+                            ]
+                            if matching_evidence:
+                                image_item["block_ids"] = [
+                                    block_id
+                                    for field_blocks in matching_evidence
+                                    for block_id in field_blocks
+                                ]
+                        image_evidence.append(image_item)
+                    _show_evidence_image(image_bytes, image_evidence, ocr_result)
             # Varias evidencias pueden compartir un cambio: se muestra una vez.
             corrected_fields = {
                 change["field"]: change["original"]

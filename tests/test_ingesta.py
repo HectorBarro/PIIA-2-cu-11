@@ -2,15 +2,19 @@
 
 import base64
 import csv
+import io
 import json
 
 import pytest
+from PIL import Image
 
 from procesamiento_documental.ingesta import (
     DATASET_LAYOUT,
     image_to_data_url,
     is_jpeg,
+    is_supported_document,
     load_dataset,
+    render_document_pages,
     sample_documents,
 )
 from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL, DOCUMENT_TYPES
@@ -141,3 +145,32 @@ def test_is_jpeg_checks_the_content():
     assert is_jpeg(JPEG_BYTES)
     assert not is_jpeg(PNG_BYTES)
     assert not is_jpeg(b"")
+
+
+def test_render_document_pages_accepts_a_valid_png():
+    image = Image.new("RGB", (10, 10), color="white")
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+
+    pages = render_document_pages(output.getvalue())
+
+    assert len(pages) == 1
+    assert pages[0] == output.getvalue()
+    assert is_supported_document(output.getvalue())
+
+
+def test_render_document_pages_renders_all_pdf_pages():
+    first = Image.new("RGB", (20, 20), color="white")
+    second = Image.new("RGB", (20, 20), color="black")
+    output = io.BytesIO()
+    first.save(output, format="PDF", save_all=True, append_images=[second])
+
+    pages = render_document_pages(output.getvalue())
+
+    assert len(pages) == 2
+    assert all(page.startswith(PNG_BYTES[:8]) for page in pages)
+
+
+def test_render_document_pages_rejects_invalid_pdf():
+    with pytest.raises(ValueError, match="No se pudo leer el PDF"):
+        render_document_pages(b"%PDF-invalid")

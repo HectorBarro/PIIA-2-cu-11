@@ -10,8 +10,11 @@ from procesamiento_documental import integraciones
 from procesamiento_documental.cliente import ModelClient, ModelResponse
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
+    extraer_con_perfil,
     procesar_documento,
+    proponer_perfil,
 )
+from procesamiento_documental.perfiles import DocumentProfile, ProfileField
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0fake-jpeg"
 JPEG_DATA_URL = "data:image/jpeg;base64,/9j/4GZha2UtanBlZw=="
@@ -66,6 +69,101 @@ class FakeModelClient:
             ("extract_additional_field", document_type, image_data_url, field_name)
         )
         return ModelResponse(self.additional_field_content, 0.1, 10, 2, 1)
+
+
+class FakeProfileModelClient:
+    def __init__(self, *, proposal=None, extraction=None):
+        self.proposal = proposal or json.dumps(
+            {
+                "name": "Extracto bancario",
+                "description": "Datos principales",
+                "fields": [
+                    {
+                        "path": "account.owner",
+                        "type": "string",
+                        "required": True,
+                        "description": "Titular de la cuenta",
+                    }
+                ],
+            }
+        )
+        self.extraction = extraction or json.dumps(
+            {
+                "data": {"account": {"owner": "Alex"}},
+                "evidence": {"account.owner": ["p1-b1"]},
+            }
+        )
+
+    def propose_profile_fields(self, _blocks):
+        return ModelResponse(self.proposal, 0.1, 10, 2, 1)
+
+    def extract_with_profile(self, _profile, _blocks):
+        return ModelResponse(self.extraction, 0.2, 20, 4, 1)
+
+
+def test_proponer_perfil_valida_y_normaliza_la_propuesta():
+    profile = proponer_perfil(FakeProfileModelClient(), [])
+
+    assert profile.id == "extracto-bancario"
+    assert profile.fields == (
+        ProfileField(
+            path="account.owner",
+            type="string",
+            required=True,
+            description="Titular de la cuenta",
+        ),
+    )
+
+
+def test_proponer_perfil_rechaza_rutas_invalidas():
+    client = FakeProfileModelClient(
+        proposal=json.dumps(
+            {
+                "name": "Perfil",
+                "description": "",
+                "fields": [{"path": "name];", "type": "string", "required": False}],
+            }
+        )
+    )
+
+    with pytest.raises(ErrorProcesamiento, match="propuesta de perfil"):
+        proponer_perfil(client, [])
+
+
+def test_extraer_con_perfil_valida_datos_y_evidencias_ocr():
+    profile = DocumentProfile(
+        id="person-document",
+        name="Documento de persona",
+        description="",
+        fields=(ProfileField(path="account.owner", required=True),),
+    )
+    blocks = [{"block_id": "p1-b1", "text": "Alex", "page": 1}]
+
+    result = extraer_con_perfil(FakeProfileModelClient(), profile, blocks)
+
+    assert result["entities"] == {"account": {"owner": "Alex"}}
+    assert result["ocr_evidence"] == {"account.owner": ["p1-b1"]}
+    assert result["validation"].is_valid
+
+
+def test_extraer_con_perfil_rechaza_referencias_ocr_desconocidas():
+    profile = DocumentProfile(
+        id="person-document",
+        name="Documento de persona",
+        description="",
+        fields=(ProfileField(path="account.owner", required=True),),
+    )
+    client = FakeProfileModelClient(
+        extraction=json.dumps(
+            {
+                "data": {"account": {"owner": "Alex"}},
+                "evidence": {"account.owner": ["p9-b9"]},
+            }
+        )
+    )
+
+    with pytest.raises(ErrorProcesamiento, match="referencias OCR"):
+        extraer_con_perfil(client, profile, [{"block_id": "p1-b1"}])
 
 
 def test_procesar_documento_devuelve_tipo_entidades_y_validacion():
@@ -186,6 +284,26 @@ def test_responder_pregunta_verifica_y_devuelve_citas_del_json(monkeypatch):
     }
     assert client.calls[0][0] == "answer_question"
     assert "Hospital Central" in str(client.calls[0][1])
+
+
+def test_responder_pregunta_admite_un_perfil_documental_personalizado(monkeypatch):
+    client = FakeModelClient(
+        question_content=(
+            '{"action":"lookup","fields":['
+            '{"source":"entities","field":"account.owner"}]}'
+        )
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result = {
+        "document_type": "extracto-bancario",
+        "entities": {"account": {"owner": "Alex"}},
+        "additional_fields": {},
+    }
+
+    answer = integraciones.responder_pregunta("¿Quién es el titular?", result)
+
+    assert answer["status"] == "answered"
+    assert answer["evidence"][0]["field"] == "account.owner"
 
 
 def test_responder_preguntas_consulta_un_lote_y_devuelve_resultados_en_orden():

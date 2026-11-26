@@ -11,6 +11,7 @@ from procesamiento_documental.cliente import (
     load_extraction_schema,
     parse_classification,
 )
+from procesamiento_documental.perfiles import DocumentProfile, ProfileField
 from procesamiento_documental.prompts import DOCUMENT_TYPE_BILL, DOCUMENT_TYPES
 
 IMAGE_URL = "data:image/jpeg;base64,AAAA"
@@ -57,6 +58,31 @@ def test_extract_shows_structure_of_document_type(document_type):
     system_prompt = requests[0]["messages"][0]["content"]
     for key in load_extraction_schema(document_type)["properties"]:
         assert f'"{key}":' in system_prompt
+
+
+def test_extract_with_profile_sends_ocr_and_schema_generated_from_fields():
+    requests = []
+    content = (
+        '{"data":{"account":{"owner":"Alex"}},"evidence":{"account.owner":["p1-b1"]}}'
+    )
+    client = _client([_completion(content)], requests)
+    profile = DocumentProfile(
+        id="account-document",
+        name="Documento de cuenta",
+        description="",
+        fields=(ProfileField(path="account.owner", required=True),),
+    )
+
+    response = client.extract_with_profile(
+        profile,
+        [{"block_id": "p1-b1", "page": 1, "text": "Account holder: Alex"}],
+    )
+
+    assert response.content == content
+    request = requests[0]
+    assert '"account":' in request["messages"][0]["content"]
+    assert '"Account holder: Alex"' in request["messages"][1]["content"]
+    assert '"p1-b1"' in request["messages"][1]["content"]
 
 
 def test_answer_question_sends_only_json_context():
