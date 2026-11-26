@@ -24,21 +24,18 @@ from procesamiento_documental.integraciones import (
     procesar_documento,
     responder_pregunta,
 )
-<<<<<<< HEAD
-from procesamiento_documental.mensajes import (
-    IMAGE_ERROR_MESSAGE,
-    UserMessage,
-    model_error_message,
-)
-from procesamiento_documental.metricas import load_latest_metrics, summarize_metrics
-=======
 from procesamiento_documental.localizacion import (
     ErrorOCR,
     draw_evidence_boxes,
     locate_evidence,
     recognize_image,
 )
->>>>>>> b7d0034 (Añade localizacion y actualiza app y tests)
+from procesamiento_documental.mensajes import (
+    IMAGE_ERROR_MESSAGE,
+    UserMessage,
+    model_error_message,
+)
+from procesamiento_documental.metricas import load_latest_metrics, summarize_metrics
 from procesamiento_documental.pipeline import STAGE_CLASSIFICATION, STAGE_EXTRACTION
 from procesamiento_documental.prompts import (
     DOCUMENT_TYPE_BILL,
@@ -288,7 +285,6 @@ def _show_result(document_key: str, document_name: str, result: dict) -> None:
             st.code(extraction.content, language="json")
 
 
-<<<<<<< HEAD
 def _ratio(numerator: int, denominator: int) -> str:
     if not denominator:
         return "—"
@@ -343,7 +339,8 @@ def _show_latest_evaluation() -> None:
     else:
         st.caption("Fallos por tipo: ninguno")
     st.dataframe(pd.DataFrame(report.rows), hide_index=True, width="stretch")
-=======
+
+
 def _show_evidence_image(
     image_bytes: bytes,
     evidence: list[dict[str, object]],
@@ -378,7 +375,6 @@ def _show_evidence_image(
     if unresolved:
         fields = ", ".join(f"`{field}`" for field in unresolved)
         st.caption(f"No se pudo localizar con fiabilidad en la imagen: {fields}.")
->>>>>>> b7d0034 (Añade localizacion y actualiza app y tests)
 
 
 def _report_row(
