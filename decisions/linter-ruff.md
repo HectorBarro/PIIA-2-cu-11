@@ -9,7 +9,7 @@ state: Aceptado
 Todo el código Python se revisa con `ruff check .` y se formatea con `ruff format .`. Su configuración va en `pyproject.toml`.
 
 ## Motivación
-SDG lo indicó. Una sola herramienta, muy rápida, hace de linter y de formateador, así que el código de los tres sigue el mismo estilo y los asistentes de IA pueden comprobarlo con un comando antes de terminar.
+Una sola herramienta, muy rápida, hace de linter y de formateador, así que el código de los tres sigue el mismo estilo y los asistentes de IA pueden comprobarlo con un comando antes de terminar (`AGENTS.md` lo exige). Ruff también revisa el orden de imports y formatea los bloques de Python de los Markdown, de modo que los fragmentos de los ADRs siguen el mismo estilo que el código. SDG también lo recomendó.
 
 ## Alternativas consideradas
 - Black más flake8 e isort. Rechazada: tres herramientas y tres configuraciones para lo que Ruff hace solo.

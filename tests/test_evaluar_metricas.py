@@ -118,7 +118,7 @@ def test_una_ejecucion_escribe_los_dos_csv(tmp_path, monkeypatch, capsys):
     assert [row["filename"] for row in model_test] == ["a.jpg", "b.jpg"]
     output = capsys.readouterr().out
     assert "Clasificaciones correctas: 2/2" in output
-    assert "Veredicto: modelo" in output
+    assert "Objetivos de calidad:" in output
 
 
 @pytest.fixture

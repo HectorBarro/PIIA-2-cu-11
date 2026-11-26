@@ -9,13 +9,13 @@ de cada tipo) llamando a Groq una sola vez por documento, y con ese mismo result
 escribe dos CSV en `output/`:
 
 - `prueba_modelo_<AAAAMMDD-HHMM>.csv`: clasificación, validez del JSON, latencia,
-  tokens y coste, para confirmar o descartar el modelo.
+  tokens y coste, para comprobar si el modelo cumple los objetivos de calidad.
 - `metricas_<AAAAMMDD-HHMMSS-ffffff>.csv`: conteos de campos frente a la verdad de
   referencia, sin guardar los valores.
 
-Al terminar imprime el resumen de las métricas, el de la prueba y el veredicto. Los
-precios de Groq, en USD por millón de tokens, son opcionales: sin ellos no se
-calcula el coste.
+Al terminar imprime el resumen de las métricas, el de la prueba y si se cumplen
+los objetivos. Los precios de Groq, en USD por millón de tokens, son opcionales:
+sin ellos no se calcula el coste.
 """
 
 import argparse
@@ -52,7 +52,8 @@ SEED = 42
 DATASET_SIZE = 1000
 STAGE_SCRIPT = "script"
 
-# Umbrales para dar el modelo por confirmado.
+# Objetivos de calidad del modelo. No deciden si se usa: es el único de Groq con
+# visión y modo JSON.
 MIN_CLASSIFICATION_ACCURACY = 0.95
 MIN_VALID_JSON_RATE = 0.90
 MAX_P95_LATENCY_S = 10.0
@@ -336,13 +337,13 @@ def _print_model_test_summary(
             f"{cost / total * DATASET_SIZE:.2f} USD las {DATASET_SIZE} imágenes"
         )
 
-    confirmed = (
+    targets_met = (
         accuracy >= MIN_CLASSIFICATION_ACCURACY
         and valid_rate >= MIN_VALID_JSON_RATE
         and p95 is not None
         and p95 <= MAX_P95_LATENCY_S
     )
-    print(f"Veredicto: modelo {'CONFIRMADO' if confirmed else 'DESCARTADO'}")
+    print(f"Objetivos de calidad: {'CUMPLIDOS' if targets_met else 'NO CUMPLIDOS'}")
 
 
 def _percentile_95(sorted_values: list[float]) -> float | None:
