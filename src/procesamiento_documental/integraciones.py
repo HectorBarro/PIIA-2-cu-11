@@ -184,12 +184,15 @@ def responder_pregunta(
     resultado: ResultadoProcesamiento | None,
     historial: list[dict[str, object]] | None = None,
     entidades_validadas: dict[str, object] | None = None,
+    *,
+    model_client: ModelClient | None = None,
 ) -> ResultadoPregunta:
     """Resuelve la pregunta contra el JSON y responde con sus valores.
 
     Con `entidades_validadas`, el JSON que una persona ha dado por bueno,
     responde con él en lugar del que extrajo el modelo. Cada evidencia lleva
-    los cambios entre los dos que la afectan, y la respuesta los menciona.
+    los cambios entre los dos que la afectan, y la respuesta los menciona. Sin
+    `model_client`, crea el cliente desde el entorno.
     """
     if not isinstance(pregunta, str) or not pregunta.strip():
         raise ErrorProcesamiento(
@@ -200,7 +203,7 @@ def responder_pregunta(
     if entidades_validadas is not None:
         changes = entity_changes(context["entities"], entidades_validadas)
         context["entities"] = entidades_validadas
-    client = _model_client()
+    client = model_client or _model_client()
     try:
         response = client.answer_question(context, pregunta, historial)
     except ModelError as error:
@@ -303,8 +306,13 @@ def extraer_campo_adicional(
     imagen: bytes,
     nombre_campo: str,
     resultado: ResultadoProcesamiento | None,
+    *,
+    model_client: ModelClient | None = None,
 ) -> dict[str, str]:
-    """Extrae un campo visible en la imagen, separado del esquema original."""
+    """Extrae un campo visible en la imagen, separado del esquema original.
+
+    Sin `model_client`, crea el cliente desde el entorno.
+    """
     field_name = nombre_campo.strip()
     if not field_name:
         raise ErrorProcesamiento(
@@ -328,7 +336,7 @@ def extraer_campo_adicional(
             STAGE_ADDITIONAL_FIELD, str(error), kind=KIND_IMAGE
         ) from error
 
-    client = _model_client()
+    client = model_client or _model_client()
     try:
         response = client.extract_additional_field(
             resultado["document_type"], image_data_url, field_name

@@ -291,7 +291,7 @@ def chat_calls(monkeypatch):
     """Sustituye `responder_pregunta()` y guarda lo que recibe en cada llamada."""
     calls = []
 
-    def answer(_question, result, _history, validated_entities):
+    def answer(_question, result, _history, validated_entities, **_kwargs):
         calls.append({"result": result, "validated_entities": validated_entities})
         return {"status": "answered", "answer": "Sí.", "evidence": []}
 
@@ -662,7 +662,7 @@ def _assert_friendly_error(app, expected, technical):
 
 
 def test_rate_limit_in_the_chat_is_explained_without_groq_text(app, monkeypatch):
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise ErrorProcesamiento.from_model_error(
             STAGE_QUESTION,
             ModelError(
@@ -685,7 +685,7 @@ def test_rate_limit_in_the_chat_is_explained_without_groq_text(app, monkeypatch)
 
 
 def test_unexpected_chat_failure_is_explained_without_a_traceback(app, monkeypatch):
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise KeyError("hospital")
 
     monkeypatch.setattr(
@@ -700,7 +700,7 @@ def test_unexpected_chat_failure_is_explained_without_a_traceback(app, monkeypat
 
 
 def test_additional_field_failure_is_explained_without_groq_text(app, monkeypatch):
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise ErrorProcesamiento.from_model_error(
             STAGE_ADDITIONAL_FIELD,
             ModelError("Service Unavailable", kind="api", status_code=503),

@@ -10,6 +10,13 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from procesamiento_documental.cliente import ModelClient
+from procesamiento_documental.demo_errores import (
+    DEMO_ENV_VAR,
+    QUERY_PARAM,
+    SimulatedClient,
+    configuration_error,
+    demo_mode,
+)
 from procesamiento_documental.exportacion import (
     export_file_name,
     to_csv_bytes,
@@ -413,12 +420,22 @@ def _report_row(
     }
 
 
+# Con `DEMO_ERRORES=1` y `?fallo=<escenario>` en la URL, un cliente simulado
+# sustituye a Groq y provoca ese fallo (ver `demo_errores.py`).
+demo = demo_mode(os.getenv(DEMO_ENV_VAR), st.query_params.get(QUERY_PARAM))
 client = None
-configuration_error = None
-try:
-    client = _model_client()
-except RuntimeError as error:
-    configuration_error = str(error)
+startup_error = None
+recognize = recognize_image
+if demo is not None and demo.scenario is not None:
+    startup_error = configuration_error(demo.scenario)
+    if startup_error is None:
+        client = SimulatedClient(demo.scenario)
+        recognize = client.recognize_image
+else:
+    try:
+        client = _model_client()
+    except RuntimeError as error:
+        startup_error = str(error)
 
 dataset_documents: dict[str, list[str]] = {}
 dataset_error = None
@@ -429,9 +446,11 @@ except (OSError, ValueError, KeyError) as error:
 
 st.title("Procesamiento documental")
 st.caption("Clasificación, extracción de datos y consulta de documentos médicos.")
-if configuration_error:
+if demo is not None:
+    st.caption(demo.note)
+if startup_error:
     st.error(
-        f"{configuration_error} Añádela al fichero `.env` de la raíz del proyecto "
+        f"{startup_error} Añádela al fichero `.env` de la raíz del proyecto "
         "para poder procesar documentos."
     )
 
@@ -574,7 +593,7 @@ with document_tab:
                     if isinstance(processed_result.get("entities"), dict):
                         try:
                             with st.spinner("Localizando texto en la imagen..."):
-                                lines = recognize_image(image_bytes)
+                                lines = recognize(image_bytes)
                         except ErrorOCR as error:
                             ocr_results[document_key] = {
                                 "lines": [],
@@ -631,7 +650,7 @@ with chat_tab:
             try:
                 with st.spinner("Buscando el campo en la imagen..."):
                     extracted_field = extraer_campo_adicional(
-                        image_bytes, field_name, current_result
+                        image_bytes, field_name, current_result, model_client=client
                     )
             except ErrorProcesamiento as error:
                 _show_error(error.message, str(error))
@@ -725,6 +744,7 @@ with chat_tab:
                         for message in history[:-1]
                     ],
                     validated_entities,
+                    model_client=client,
                 )
         except ErrorProcesamiento as error:
             _show_error(error.message, str(error))
