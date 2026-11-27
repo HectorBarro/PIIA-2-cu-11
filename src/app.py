@@ -31,7 +31,11 @@ from procesamiento_documental.localizacion import (
     recognize_image,
 )
 from procesamiento_documental.mensajes import (
-    IMAGE_ERROR_MESSAGE,
+    OCR_DRAW_ERROR_NOTE,
+    OCR_ERROR_MESSAGE,
+    OCR_UNAVAILABLE_NOTE,
+    STAGE_ADDITIONAL_FIELD,
+    STAGE_QUESTION,
     UserMessage,
     model_error_message,
 )
@@ -352,8 +356,9 @@ def _show_evidence_image(
         st.caption("No hay resultados OCR disponibles para este documento.")
         return
     if ocr_result.get("error"):
+        # El aviso con el detalle técnico ya está en la pestaña «Documento».
         st.image(image_bytes, caption="Imagen del documento", width="stretch")
-        st.caption(f"No se pudo localizar el texto con OCR: {ocr_result['error']}")
+        st.caption(OCR_UNAVAILABLE_NOTE)
         return
 
     lines = ocr_result.get("lines", [])
@@ -363,7 +368,9 @@ def _show_evidence_image(
             annotated_image = draw_evidence_boxes(image_bytes, boxes)
         except ErrorOCR as error:
             st.image(image_bytes, caption="Imagen del documento", width="stretch")
-            st.caption(f"No se pudieron dibujar las cajas OCR: {error}")
+            st.caption(OCR_DRAW_ERROR_NOTE)
+            with st.expander("Detalle técnico del error"):
+                st.code(str(error), language=None, wrap_lines=True)
         else:
             st.image(
                 annotated_image,
@@ -535,9 +542,7 @@ with document_tab:
 
         ocr_result = st.session_state.get("document_ocr", {}).get(document_key)
         if isinstance(ocr_result, dict) and ocr_result.get("error"):
-            st.warning(
-                f"No se pudo preparar la localización OCR: {ocr_result['error']}"
-            )
+            _show_error(OCR_ERROR_MESSAGE, ocr_result["error"])
 
         st.divider()
         process_column, status_column = st.columns([1, 3], vertical_alignment="center")
@@ -554,7 +559,7 @@ with document_tab:
                     with st.spinner("Clasificando y extrayendo datos con Groq..."):
                         processed_result = procesar_documento(client, image_bytes)
                 except ErrorProcesamiento as error:
-                    _show_error(IMAGE_ERROR_MESSAGE, str(error))
+                    _show_error(error.message, str(error))
                 except Exception as error:
                     # Un fallo que no es del modelo no debe romper la página: se
                     # explica en castellano y el texto técnico queda plegado.
@@ -629,7 +634,12 @@ with chat_tab:
                         image_bytes, field_name, current_result
                     )
             except ErrorProcesamiento as error:
-                st.error(str(error))
+                _show_error(error.message, str(error))
+            except Exception as error:
+                _show_error(
+                    model_error_message(STAGE_ADDITIONAL_FIELD),
+                    f"{type(error).__name__}: {error}",
+                )
             else:
                 stored_result = st.session_state["document_results"][document_key]
                 stored_fields = stored_result.setdefault("additional_fields", {})
@@ -717,9 +727,14 @@ with chat_tab:
                     validated_entities,
                 )
         except ErrorProcesamiento as error:
-            st.error(str(error))
+            _show_error(error.message, str(error))
         except IntegracionPendienteError as error:
             st.info(str(error))
+        except Exception as error:
+            _show_error(
+                model_error_message(STAGE_QUESTION),
+                f"{type(error).__name__}: {error}",
+            )
         else:
             history.append(
                 {

@@ -8,9 +8,17 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from procesamiento_documental.cliente import ModelResponse
+from procesamiento_documental.cliente import ModelError, ModelResponse
 from procesamiento_documental.ingesta import load_dataset
-from procesamiento_documental.mensajes import model_error_message
+from procesamiento_documental.integraciones import ErrorProcesamiento
+from procesamiento_documental.localizacion import ErrorOCR
+from procesamiento_documental.mensajes import (
+    OCR_DRAW_ERROR_NOTE,
+    OCR_UNAVAILABLE_NOTE,
+    STAGE_ADDITIONAL_FIELD,
+    STAGE_QUESTION,
+    model_error_message,
+)
 from procesamiento_documental.metricas import METRICS_FIELDS, MetricsReport
 from procesamiento_documental.validacion import validate_extraction
 
@@ -629,3 +637,142 @@ def test_report_tab_survives_an_unreadable_evaluation(app, monkeypatch):
 
     assert not app.exception
     assert any("metricas_x.csv" in item.value for item in _report_tab(app).error)
+
+
+def _processed_app(app):
+    """La app con el primer documento del dataset ya procesado."""
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    return key
+
+
+def _assert_friendly_error(app, expected, technical):
+    """Hay un aviso con `expected` y el texto técnico solo en el detalle plegado."""
+    assert not app.exception
+    # El único error en rojo es el de la clave de Groq, que el fixture no configura.
+    assert all("GROQ_API_KEY" in error.value for error in app.error)
+    warnings = [item.value for item in app.warning]
+    assert any(expected in warning and "Qué hacer" in warning for warning in warnings)
+    assert not any(technical in warning for warning in warnings)
+    assert any(technical in item.value for item in app.code)
+    assert not any("Traceback" in item.value for item in app.code)
+
+
+def test_rate_limit_in_the_chat_is_explained_without_groq_text(app, monkeypatch):
+    def fail(*_args):
+        raise ErrorProcesamiento.from_model_error(
+            STAGE_QUESTION,
+            ModelError(
+                "Error code: 429 - Rate limit reached for model",
+                kind="cuota",
+                status_code=429,
+            ),
+        )
+
+    monkeypatch.setattr(
+        "procesamiento_documental.integraciones.responder_pregunta", fail
+    )
+    _processed_app(app)
+    app.run()
+
+    _ask(app)
+
+    _assert_friendly_error(app, "límite de uso de Groq", "Rate limit reached")
+    assert any("vuelve a enviar la pregunta" in item.value for item in app.warning)
+
+
+def test_unexpected_chat_failure_is_explained_without_a_traceback(app, monkeypatch):
+    def fail(*_args):
+        raise KeyError("hospital")
+
+    monkeypatch.setattr(
+        "procesamiento_documental.integraciones.responder_pregunta", fail
+    )
+    _processed_app(app)
+    app.run()
+
+    _ask(app)
+
+    _assert_friendly_error(app, "responder a la pregunta", "KeyError")
+
+
+def test_additional_field_failure_is_explained_without_groq_text(app, monkeypatch):
+    def fail(*_args):
+        raise ErrorProcesamiento.from_model_error(
+            STAGE_ADDITIONAL_FIELD,
+            ModelError("Service Unavailable", kind="api", status_code=503),
+        )
+
+    monkeypatch.setattr(
+        "procesamiento_documental.integraciones.extraer_campo_adicional", fail
+    )
+    _processed_app(app)
+    app.run()
+
+    field = next(
+        item for item in app.text_input if item.label == "Solicitar un campo adicional"
+    )
+    field.input("número de habitación")
+    _button(app, "Extraer campo de la imagen").click().run()
+
+    _assert_friendly_error(app, "problema temporal", "Service Unavailable")
+    assert any("Extraer campo de la imagen" in item.value for item in app.warning)
+
+
+def test_ocr_failure_is_explained_without_the_engine_text(app):
+    key = _processed_app(app)
+    app.session_state["document_ocr"] = {
+        key: {"lines": [], "error": "No se pudo ejecutar el OCR: onnxruntime crashed"}
+    }
+    app.session_state["chat_histories"] = {
+        key: [
+            {
+                "role": "assistant",
+                "content": "El MRN es 1039485.",
+                "evidence": [
+                    {"source": "entities", "field": "patient.mrn", "value": "1039485"}
+                ],
+            }
+        ]
+    }
+
+    app.run()
+
+    _assert_friendly_error(app, "localizar el texto en la imagen", "onnxruntime")
+    captions = [item.value for item in app.caption]
+    assert OCR_UNAVAILABLE_NOTE in captions
+    assert not any("onnxruntime" in caption for caption in captions)
+
+
+def test_failure_drawing_ocr_boxes_keeps_the_answer(app, monkeypatch):
+    def fail(*_args):
+        raise ErrorOCR("No se pudo abrir la imagen: cannot identify image file")
+
+    key = _processed_app(app)
+    line = {"text": "1039485", "box": (10, 20, 80, 40), "confidence": 0.95}
+    app.session_state["document_ocr"] = {key: {"lines": [line], "error": None}}
+    app.session_state["chat_histories"] = {
+        key: [
+            {
+                "role": "assistant",
+                "content": "El MRN es 1039485.",
+                "evidence": [
+                    {"source": "entities", "field": "patient.mrn", "value": "1039485"}
+                ],
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_evidence_boxes", fail
+    )
+
+    app.run()
+
+    assert not app.exception
+    captions = [item.value for item in app.caption]
+    assert OCR_DRAW_ERROR_NOTE in captions
+    assert not any("cannot identify" in caption for caption in captions)
+    assert any("cannot identify" in item.value for item in app.code)
