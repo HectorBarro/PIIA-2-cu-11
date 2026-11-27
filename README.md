@@ -213,6 +213,7 @@ El JSON nunca se repara en el código: no se rellenan claves ni se borran las qu
 | `src/procesamiento_documental/revision.py` | `entity_changes()` lista los campos en los que el JSON validado por una persona no vale lo mismo que el que extrajo el modelo, con los dos valores. Las listas se comparan enteras, y `null`, una lista vacía, un texto en blanco y una clave ausente cuentan como el mismo valor. |
 | `src/procesamiento_documental/exportacion.py` | `to_json_bytes()`, `to_csv_bytes()` y `to_excel_bytes()` generan en memoria, sin escribir en disco, los ficheros de exportación del resultado de un documento. `export_file_name()` da su nombre: `<imagen>_entidades.<extensión>`. |
 | `src/procesamiento_documental/mensajes.py` | `model_error_message()` traduce un fallo (etapa, tipo, código HTTP y código de error de Groq) a un `UserMessage` en castellano: qué ha pasado (`problem`) y qué hacer (`action`). Las etapas son la clasificación, la extracción, la consulta (`STAGE_QUESTION`) y el campo adicional (`STAGE_ADDITIONAL_FIELD`), y cada mensaje dice cómo repetir en la suya: «Procesar documento», volver a enviar la pregunta o «Extraer campo de la imagen». Cubre el 400 `json_validate_failed`, otros 400, 401, 403, 404, 413, 429, 5xx, los fallos de conexión y las respuestas inutilizables, y los motivos que se detectan sin Groq (`KIND_*`): imagen no válida, configuración ausente, documento sin procesar, pregunta vacía, nombre de campo vacío y campo no encontrado. Lo demás recibe un mensaje genérico. También tiene los avisos de un fallo del OCR. |
+| `src/procesamiento_documental/demo_errores.py` | Modo demostración de fallos (ver «Demostración de fallos»). `SCENARIOS` es el catálogo de escenarios: nombre para la URL, etapa que falla y descripción. `demo_mode()` lee `DEMO_ERRORES` y el parámetro `fallo` de la URL; `SimulatedClient` sustituye a `ModelClient` sin red, devuelve la factura de ejemplo `EXAMPLE_BILL` y solo falla en la etapa del escenario. |
 | `src/procesamiento_documental/integraciones.py` | Las funciones que usa la app: `procesar_documento()` traduce el resultado de la tubería, `responder_pregunta()` responde sobre el JSON del modelo o, si lo hay, sobre el validado, `responder_preguntas()` resuelve un lote de preguntas independientes en una sola llamada, y `extraer_campo_adicional()` busca en la imagen un campo pedido bajo demanda. |
 
 ### Pruebas
@@ -292,10 +293,48 @@ Las dos últimas, y `procesar_documento()` con una imagen no válida, lanzan `Er
 | `error_message` | El `UserMessage` de `model_error_message()` que la app muestra en lugar del error técnico, o `None` |
 | `additional_fields` | Campos pedidos bajo demanda en la consulta, separados de `entities` |
 
-La app crea el cliente una sola vez con `ModelClient.from_env()` y se lo pasa a `procesar_documento()`. `responder_pregunta()` envía el prompt base, el JSON del documento, el historial reciente y la pregunta (no la imagen). Groq devuelve una intención y las rutas JSON candidatas, no una respuesta factual. Python comprueba que las rutas existan, obtiene sus valores y redacta la respuesta con esos valores; así, el modelo no puede cambiar el dato al parafrasearlo. Si falta un valor o la pregunta es ambigua, el chat pide una aclaración y puede sugerir rutas como `hospital.name`. Las preguntas ajenas al documento se rechazan. Este flujo solo recupera valores explícitos del JSON: no calcula ni deduce datos. Si recibe el JSON validado, envía ese JSON en lugar del que extrajo el modelo y calcula con `entity_changes()` los cambios entre los dos, que no viajan a Groq. Cada evidencia sobre `entities` vuelve con una clave `changes` si la afecta algún cambio: uno en su mismo campo, en uno que lo contiene (`procedures` para `procedures.0.desc`) o en uno contenido en él. La respuesta dice entonces que una persona corrigió el campo y qué valor había extraído el modelo, sin depender de que Groq lo mencione. La app ejecuta RapidOCR localmente al procesar el documento y conserva las líneas con sus cajas en la sesión; al mostrar una respuesta, asocia los valores de sus evidencias con el texto OCR y dibuja las cajas encontradas. En campos corregidos intenta localizar primero el valor original del modelo, que es el que aparece en la imagen. Una coincidencia dudosa o inexistente se muestra como no localizada, nunca como una caja estimada. `extraer_campo_adicional()` sí envía la imagen para localizar el campo solicitado; si no está visible, muestra un error. Estas dos funciones crean su propio cliente desde el entorno.
+La app crea el cliente una sola vez con `ModelClient.from_env()` y se lo pasa a `procesar_documento()`. `responder_pregunta()` envía el prompt base, el JSON del documento, el historial reciente y la pregunta (no la imagen). Groq devuelve una intención y las rutas JSON candidatas, no una respuesta factual. Python comprueba que las rutas existan, obtiene sus valores y redacta la respuesta con esos valores; así, el modelo no puede cambiar el dato al parafrasearlo. Si falta un valor o la pregunta es ambigua, el chat pide una aclaración y puede sugerir rutas como `hospital.name`. Las preguntas ajenas al documento se rechazan. Este flujo solo recupera valores explícitos del JSON: no calcula ni deduce datos. Si recibe el JSON validado, envía ese JSON en lugar del que extrajo el modelo y calcula con `entity_changes()` los cambios entre los dos, que no viajan a Groq. Cada evidencia sobre `entities` vuelve con una clave `changes` si la afecta algún cambio: uno en su mismo campo, en uno que lo contiene (`procedures` para `procedures.0.desc`) o en uno contenido en él. La respuesta dice entonces que una persona corrigió el campo y qué valor había extraído el modelo, sin depender de que Groq lo mencione. La app ejecuta RapidOCR localmente al procesar el documento y conserva las líneas con sus cajas en la sesión; al mostrar una respuesta, asocia los valores de sus evidencias con el texto OCR y dibuja las cajas encontradas. En campos corregidos intenta localizar primero el valor original del modelo, que es el que aparece en la imagen. Una coincidencia dudosa o inexistente se muestra como no localizada, nunca como una caja estimada. `extraer_campo_adicional()` sí envía la imagen para localizar el campo solicitado; si no está visible, muestra un error. La app les pasa su mismo cliente en `model_client`; sin él, lo crean desde el entorno.
 
 Lanza la aplicación desde la raíz del repositorio:
 
 ```bash
 .\.venv\Scripts\python.exe -m streamlit run src/app.py
 ```
+
+#### Demostración de fallos
+
+En un uso normal casi nunca se ve cómo responde la app cuando algo falla. Para enseñarlo en una presentación, lánzala en modo demostración:
+
+```powershell
+$env:DEMO_ERRORES = "1"
+.\.venv\Scripts\python.exe -m streamlit run src/app.py
+```
+
+Con `DEMO_ERRORES=1`, cada URL con `?fallo=<escenario>` simula ese fallo. La app usa un cliente simulado (`SimulatedClient`) que no llama a Groq ni gasta cuota: clasifica cualquier imagen como factura, devuelve una factura de ejemplo y solo falla en la etapa del escenario. Por eso, en los escenarios del chat y del campo adicional, el documento se procesa bien y el fallo llega después. Funciona sin `GROQ_API_KEY` y sin conexión. La única marca en la interfaz es una línea bajo el título, «Modo demostración: fallo simulado…», y no se añade ningún botón.
+
+La URL sin `?fallo=` es la app normal, con Groq. Así, durante la presentación, una pestaña del navegador puede enseñar el funcionamiento real y otras, cada una con su escenario, los fallos. Cada pestaña tiene su propia sesión. Un nombre que no existe se indica en esa misma línea, junto con la lista de escenarios, y la app funciona con normalidad. Sin `DEMO_ERRORES`, el parámetro se ignora.
+
+| Escenario | Qué simula | Cómo verlo | URL |
+|---|---|---|---|
+| `sin-clave` | La app arranca sin `GROQ_API_KEY`. | Abrir la app | `http://localhost:8501/?fallo=sin-clave` |
+| `clave-invalida` | Groq no acepta la clave de acceso (401). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=clave-invalida` |
+| `modelo-inexistente` | `GROQ_MODEL` nombra un modelo que no existe (404). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=modelo-inexistente` |
+| `cuota` | Se ha agotado el límite de uso de Groq (429). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=cuota` |
+| `sin-conexion` | No hay conexión a internet. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=sin-conexion` |
+| `groq-caido` | Groq tiene un problema temporal (503). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=groq-caido` |
+| `imagen-grande` | La imagen es demasiado grande para Groq (413). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=imagen-grande` |
+| `no-reconocido` | El modelo no reconoce el documento como factura ni como informe de alta. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=no-reconocido` |
+| `json-invalido` | La extracción sigue sin ser JSON válido tras los 3 intentos (400). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=json-invalido` |
+| `error-inesperado` | Un fallo del propio código al extraer los datos. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=error-inesperado` |
+| `ocr` | El OCR local no puede leer la imagen. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=ocr` |
+| `consulta-cuota` | Se agota el límite de uso de Groq al preguntar en el chat (429). | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-cuota` |
+| `consulta-sin-conexion` | Se pierde la conexión al preguntar en el chat. | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-sin-conexion` |
+| `consulta-modelo-inexistente` | El modelo deja de estar disponible al preguntar en el chat (404). | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-modelo-inexistente` |
+| `consulta-groq-caido` | Groq tiene un problema temporal al preguntar en el chat (503). | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-groq-caido` |
+| `consulta-respuesta-invalida` | El modelo responde al chat con un texto que no es JSON. | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-respuesta-invalida` |
+| `consulta-error-inesperado` | Un fallo del propio código al responder en el chat. | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-error-inesperado` |
+| `campo-cuota` | Se agota el límite de uso de Groq al pedir un campo adicional (429). | Procesar el documento y pulsar «Extraer campo de la imagen» | `http://localhost:8501/?fallo=campo-cuota` |
+| `campo-groq-caido` | Groq tiene un problema temporal al pedir un campo adicional (503). | Procesar el documento y pulsar «Extraer campo de la imagen» | `http://localhost:8501/?fallo=campo-groq-caido` |
+| `campo-no-encontrado` | El modelo no encuentra en la imagen el campo pedido. | Procesar el documento y pulsar «Extraer campo de la imagen» | `http://localhost:8501/?fallo=campo-no-encontrado` |
+
+Un fichero que no es JPEG no necesita simulación: basta con subir un fichero cualquiera con extensión `.jpg`.
