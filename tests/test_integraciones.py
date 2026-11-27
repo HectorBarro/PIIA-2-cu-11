@@ -7,10 +7,21 @@ import pytest
 from conftest import _client, _completion
 
 from procesamiento_documental import integraciones
-from procesamiento_documental.cliente import ModelClient, ModelResponse
+from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
     procesar_documento,
+)
+from procesamiento_documental.mensajes import (
+    KIND_CONFIGURATION,
+    KIND_EMPTY_FIELD_NAME,
+    KIND_EMPTY_QUESTION,
+    KIND_FIELD_NOT_FOUND,
+    KIND_IMAGE,
+    KIND_INVALID_RESPONSE,
+    KIND_NO_DOCUMENT,
+    STAGE_ADDITIONAL_FIELD,
+    STAGE_QUESTION,
 )
 
 JPEG_BYTES = b"\xff\xd8\xff\xe0fake-jpeg"
@@ -560,3 +571,140 @@ def test_responder_pregunta_avisa_si_una_persona_vacio_el_dato(monkeypatch):
     assert answer["answer"].endswith(
         "Una persona corrigió `patient.mrn`; el modelo había extraído 1039485."
     )
+
+
+class FailingModelClient:
+    """Cliente cuyas llamadas fallan con `error`, como lo haría `ModelClient`."""
+
+    def __init__(self, error):
+        self.error = error
+
+    def answer_question(self, *_args):
+        raise self.error
+
+    def extract_additional_field(self, *_args):
+        raise self.error
+
+
+RATE_LIMIT = ModelError(
+    "Error code: 429 - Rate limit reached for model",
+    kind="cuota",
+    status_code=429,
+    error_code="rate_limit_exceeded",
+)
+PROCESSED_BILL = {
+    "document_type": "bill",
+    "entities": {"hospital": "Hospital Central"},
+    "additional_fields": {},
+}
+
+
+def test_error_de_consulta_conserva_los_datos_del_fallo_de_groq(monkeypatch):
+    monkeypatch.setattr(
+        integraciones, "_model_client", lambda: FailingModelClient(RATE_LIMIT)
+    )
+
+    with pytest.raises(ErrorProcesamiento) as raised:
+        integraciones.responder_pregunta("¿Qué hospital?", PROCESSED_BILL)
+
+    error = raised.value
+    assert (error.etapa, error.kind, error.status_code, error.error_code) == (
+        STAGE_QUESTION,
+        "cuota",
+        429,
+        "rate_limit_exceeded",
+    )
+    assert "Rate limit" in str(error)
+    assert error.message.problem.startswith("No se ha podido responder a la pregunta")
+    assert "Rate limit" not in error.message.problem + error.message.action
+
+
+def test_error_de_campo_adicional_conserva_los_datos_del_fallo_de_groq(monkeypatch):
+    failure = ModelError("Service unavailable", kind="api", status_code=503)
+    monkeypatch.setattr(
+        integraciones, "_model_client", lambda: FailingModelClient(failure)
+    )
+
+    with pytest.raises(ErrorProcesamiento) as raised:
+        integraciones.extraer_campo_adicional(JPEG_BYTES, "habitación", PROCESSED_BILL)
+
+    error = raised.value
+    assert (error.etapa, error.kind, error.status_code) == (
+        STAGE_ADDITIONAL_FIELD,
+        "api",
+        503,
+    )
+    assert "Extraer campo de la imagen" in error.message.action
+
+
+@pytest.mark.parametrize(
+    ("call", "expected_kind"),
+    [
+        (
+            lambda: integraciones.responder_pregunta("   ", PROCESSED_BILL),
+            KIND_EMPTY_QUESTION,
+        ),
+        (
+            lambda: integraciones.responder_pregunta("¿Qué hospital?", None),
+            KIND_NO_DOCUMENT,
+        ),
+        (
+            lambda: integraciones.extraer_campo_adicional(
+                JPEG_BYTES, "  ", PROCESSED_BILL
+            ),
+            KIND_EMPTY_FIELD_NAME,
+        ),
+        (
+            lambda: integraciones.extraer_campo_adicional(JPEG_BYTES, "sala", None),
+            KIND_NO_DOCUMENT,
+        ),
+        (
+            lambda: integraciones.extraer_campo_adicional(
+                b"not an image", "sala", PROCESSED_BILL
+            ),
+            KIND_IMAGE,
+        ),
+    ],
+)
+def test_fallos_detectados_sin_groq_llevan_su_motivo(call, expected_kind):
+    with pytest.raises(ErrorProcesamiento) as raised:
+        call()
+
+    assert raised.value.kind == expected_kind
+    assert "error inesperado" not in raised.value.message.problem
+
+
+def test_respuesta_de_consulta_ilegible_tiene_mensaje_propio(monkeypatch):
+    client = FakeModelClient(question_content="esto no es JSON")
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+
+    with pytest.raises(ErrorProcesamiento) as raised:
+        integraciones.responder_pregunta("¿Qué hospital?", PROCESSED_BILL)
+
+    assert raised.value.kind == KIND_INVALID_RESPONSE
+    assert "no se puede usar" in raised.value.message.problem
+
+
+def test_campo_no_encontrado_tiene_mensaje_propio(monkeypatch):
+    client = FakeModelClient(additional_field_content='{"found":false,"value":null}')
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+
+    with pytest.raises(ErrorProcesamiento) as raised:
+        integraciones.extraer_campo_adicional(JPEG_BYTES, "sala", PROCESSED_BILL)
+
+    assert raised.value.kind == KIND_FIELD_NOT_FOUND
+    assert "no ha encontrado ese campo" in raised.value.message.problem
+
+
+def test_configuracion_ausente_se_explica_en_castellano(monkeypatch):
+    def missing_configuration(cls):
+        raise RuntimeError("Falta configurar GROQ_API_KEY.")
+
+    monkeypatch.setattr(ModelClient, "from_env", classmethod(missing_configuration))
+    integraciones._model_client.cache_clear()
+
+    with pytest.raises(ErrorProcesamiento) as raised:
+        integraciones.responder_pregunta("¿Qué hospital?", PROCESSED_BILL)
+
+    assert raised.value.kind == KIND_CONFIGURATION
+    assert "GROQ_API_KEY" in raised.value.message.action

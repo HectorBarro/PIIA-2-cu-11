@@ -6,7 +6,19 @@ from typing import Literal, NotRequired, TypedDict
 
 from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.ingesta import image_to_data_url
-from procesamiento_documental.mensajes import UserMessage, model_error_message
+from procesamiento_documental.mensajes import (
+    KIND_CONFIGURATION,
+    KIND_EMPTY_FIELD_NAME,
+    KIND_EMPTY_QUESTION,
+    KIND_FIELD_NOT_FOUND,
+    KIND_IMAGE,
+    KIND_INVALID_RESPONSE,
+    KIND_NO_DOCUMENT,
+    STAGE_ADDITIONAL_FIELD,
+    STAGE_QUESTION,
+    UserMessage,
+    model_error_message,
+)
 from procesamiento_documental.pipeline import process_document
 from procesamiento_documental.prompts import DOCUMENT_TYPES
 from procesamiento_documental.revision import EntityChange, entity_changes
@@ -63,11 +75,46 @@ class IntegracionPendienteError(RuntimeError):
 
 
 class ErrorProcesamiento(RuntimeError):
-    """Error de una etapa del procesamiento que la interfaz puede mostrar."""
+    """Error de una etapa del procesamiento que la interfaz puede mostrar.
 
-    def __init__(self, etapa: str, detalle: str) -> None:
+    El texto de la excepción es el detalle técnico. `kind`, `status_code` y
+    `error_code` son los del `ModelError` que lo causa, o un motivo `KIND_*` de
+    `mensajes.py` si el fallo se detecta sin Groq. `message` es la explicación en
+    castellano que muestra la app.
+    """
+
+    def __init__(
+        self,
+        etapa: str,
+        detalle: str,
+        *,
+        kind: str | None = None,
+        status_code: int | None = None,
+        error_code: str | None = None,
+    ) -> None:
         self.etapa = etapa
+        self.kind = kind
+        self.status_code = status_code
+        self.error_code = error_code
         super().__init__(f"Error en {etapa}: {detalle}")
+
+    @classmethod
+    def from_model_error(cls, etapa: str, error: ModelError) -> "ErrorProcesamiento":
+        """Error de `etapa` con el texto y los datos de un fallo del modelo."""
+        return cls(
+            etapa,
+            str(error),
+            kind=error.kind,
+            status_code=error.status_code,
+            error_code=error.error_code,
+        )
+
+    @property
+    def message(self) -> UserMessage:
+        """Qué ha pasado y qué hacer, en castellano."""
+        return model_error_message(
+            self.etapa, self.kind, self.status_code, self.error_code
+        )
 
 
 _MISSING = object()
@@ -86,7 +133,9 @@ def _model_client() -> ModelClient:
     try:
         return ModelClient.from_env()
     except RuntimeError as error:
-        raise ErrorProcesamiento("configuración", str(error)) from error
+        raise ErrorProcesamiento(
+            "configuración", str(error), kind=KIND_CONFIGURATION
+        ) from error
 
 
 def procesar_documento(client: ModelClient, imagen: bytes) -> ResultadoProcesamiento:
@@ -99,7 +148,7 @@ def procesar_documento(client: ModelClient, imagen: bytes) -> ResultadoProcesami
     try:
         image_data_url = image_to_data_url(imagen)
     except ValueError as error:
-        raise ErrorProcesamiento("imagen", str(error)) from error
+        raise ErrorProcesamiento("imagen", str(error), kind=KIND_IMAGE) from error
 
     result = process_document(client, image_data_url)
     processing_seconds = None
@@ -143,7 +192,9 @@ def responder_pregunta(
     los cambios entre los dos que la afectan, y la respuesta los menciona.
     """
     if not isinstance(pregunta, str) or not pregunta.strip():
-        raise ErrorProcesamiento("consulta", "Escribe una pregunta.")
+        raise ErrorProcesamiento(
+            STAGE_QUESTION, "Escribe una pregunta.", kind=KIND_EMPTY_QUESTION
+        )
     context = _question_context(resultado)
     changes: list[EntityChange] = []
     if entidades_validadas is not None:
@@ -153,13 +204,15 @@ def responder_pregunta(
     try:
         response = client.answer_question(context, pregunta, historial)
     except ModelError as error:
-        raise ErrorProcesamiento("consulta", str(error)) from error
+        raise ErrorProcesamiento.from_model_error(STAGE_QUESTION, error) from error
 
     try:
         response_data = json.loads(response.content)
     except json.JSONDecodeError as error:
         raise ErrorProcesamiento(
-            "consulta", "Groq no devolvió una respuesta JSON válida."
+            STAGE_QUESTION,
+            "Groq no devolvió una respuesta JSON válida.",
+            kind=KIND_INVALID_RESPONSE,
         ) from error
     return _validate_question_response(response_data, context, changes)
 
@@ -172,7 +225,7 @@ def responder_preguntas(
 ) -> list[dict[str, object]]:
     """Responde un lote independiente de preguntas con una llamada al modelo."""
     if not preguntas:
-        raise ErrorProcesamiento("consulta", "El lote debe incluir preguntas.")
+        raise ErrorProcesamiento(STAGE_QUESTION, "El lote debe incluir preguntas.")
     if any(
         not isinstance(question, dict)
         or not isinstance(question.get("id"), str)
@@ -181,23 +234,27 @@ def responder_preguntas(
         or not question["question"].strip()
         for question in preguntas
     ):
-        raise ErrorProcesamiento("consulta", "El lote contiene una pregunta inválida.")
+        raise ErrorProcesamiento(
+            STAGE_QUESTION, "El lote contiene una pregunta inválida."
+        )
     question_ids = [question["id"] for question in preguntas]
     if len(set(question_ids)) != len(question_ids):
-        raise ErrorProcesamiento("consulta", "Los ids del lote deben ser únicos.")
+        raise ErrorProcesamiento(STAGE_QUESTION, "Los ids del lote deben ser únicos.")
 
     context = _question_context(resultado)
     client = model_client or _model_client()
     try:
         response = client.answer_questions(context, preguntas)
     except ModelError as error:
-        raise ErrorProcesamiento("consulta", str(error)) from error
+        raise ErrorProcesamiento.from_model_error(STAGE_QUESTION, error) from error
 
     try:
         response_data = json.loads(response.content)
     except json.JSONDecodeError as error:
         raise ErrorProcesamiento(
-            "consulta", "Groq no devolvió una respuesta JSON válida."
+            STAGE_QUESTION,
+            "Groq no devolvió una respuesta JSON válida.",
+            kind=KIND_INVALID_RESPONSE,
         ) from error
     if (
         not isinstance(response_data, dict)
@@ -205,26 +262,33 @@ def responder_preguntas(
         or len(response_data["answers"]) != len(preguntas)
     ):
         raise ErrorProcesamiento(
-            "consulta", "La respuesta por lotes de Groq no tiene el formato esperado."
+            STAGE_QUESTION,
+            "La respuesta por lotes de Groq no tiene el formato esperado.",
+            kind=KIND_INVALID_RESPONSE,
         )
 
     answers_by_id = {}
     for answer in response_data["answers"]:
         if not isinstance(answer, dict) or not isinstance(answer.get("id"), str):
             raise ErrorProcesamiento(
-                "consulta",
+                STAGE_QUESTION,
                 "La respuesta por lotes de Groq no tiene el formato esperado.",
+                kind=KIND_INVALID_RESPONSE,
             )
         answer_id = answer["id"]
         if answer_id in answers_by_id:
             raise ErrorProcesamiento(
-                "consulta", "Groq devolvió ids de pregunta duplicados."
+                STAGE_QUESTION,
+                "Groq devolvió ids de pregunta duplicados.",
+                kind=KIND_INVALID_RESPONSE,
             )
         answers_by_id[answer_id] = answer
 
     if set(answers_by_id) != set(question_ids):
         raise ErrorProcesamiento(
-            "consulta", "Groq no devolvió una respuesta para cada pregunta del lote."
+            STAGE_QUESTION,
+            "Groq no devolvió una respuesta para cada pregunta del lote.",
+            kind=KIND_INVALID_RESPONSE,
         )
     return [
         {
@@ -244,20 +308,25 @@ def extraer_campo_adicional(
     field_name = nombre_campo.strip()
     if not field_name:
         raise ErrorProcesamiento(
-            "extracción de campo adicional", "Escribe el nombre del campo."
+            STAGE_ADDITIONAL_FIELD,
+            "Escribe el nombre del campo.",
+            kind=KIND_EMPTY_FIELD_NAME,
         )
     if (
         not isinstance(resultado, dict)
         or resultado.get("document_type") not in DOCUMENT_TYPES
     ):
         raise ErrorProcesamiento(
-            "extracción de campo adicional",
+            STAGE_ADDITIONAL_FIELD,
             "Procesa correctamente el documento antes de solicitar campos.",
+            kind=KIND_NO_DOCUMENT,
         )
     try:
         image_data_url = image_to_data_url(imagen)
     except ValueError as error:
-        raise ErrorProcesamiento("imagen", str(error)) from error
+        raise ErrorProcesamiento(
+            STAGE_ADDITIONAL_FIELD, str(error), kind=KIND_IMAGE
+        ) from error
 
     client = _model_client()
     try:
@@ -265,14 +334,17 @@ def extraer_campo_adicional(
             resultado["document_type"], image_data_url, field_name
         )
     except ModelError as error:
-        raise ErrorProcesamiento("extracción de campo adicional", str(error)) from error
+        raise ErrorProcesamiento.from_model_error(
+            STAGE_ADDITIONAL_FIELD, error
+        ) from error
 
     try:
         response_data = json.loads(response.content)
     except json.JSONDecodeError as error:
         raise ErrorProcesamiento(
-            "extracción de campo adicional",
+            STAGE_ADDITIONAL_FIELD,
             "Groq no devolvió una respuesta JSON válida.",
+            kind=KIND_INVALID_RESPONSE,
         ) from error
     if (
         not isinstance(response_data, dict)
@@ -283,14 +355,16 @@ def extraer_campo_adicional(
         )
     ):
         raise ErrorProcesamiento(
-            "extracción de campo adicional",
+            STAGE_ADDITIONAL_FIELD,
             "La respuesta de Groq no tiene el formato esperado.",
+            kind=KIND_INVALID_RESPONSE,
         )
     value = response_data.get("value")
     if not response_data["found"] or not isinstance(value, str) or not value.strip():
         raise ErrorProcesamiento(
-            "extracción de campo adicional",
+            STAGE_ADDITIONAL_FIELD,
             f"No se encontró el campo {field_name!r} en el documento.",
+            kind=KIND_FIELD_NOT_FOUND,
         )
     return {field_name: value}
 
@@ -304,7 +378,9 @@ def _question_context(
         or resultado.get("document_type") not in DOCUMENT_TYPES
     ):
         raise ErrorProcesamiento(
-            "consulta", "Procesa correctamente el documento antes de consultarlo."
+            STAGE_QUESTION,
+            "Procesa correctamente el documento antes de consultarlo.",
+            kind=KIND_NO_DOCUMENT,
         )
     return {
         "document_type": resultado["document_type"],
@@ -326,7 +402,9 @@ def _validate_question_response(
     changes = changes or []
     if not isinstance(response_data, dict):
         raise ErrorProcesamiento(
-            "consulta", "La respuesta de Groq no tiene el formato esperado."
+            STAGE_QUESTION,
+            "La respuesta de Groq no tiene el formato esperado.",
+            kind=KIND_INVALID_RESPONSE,
         )
 
     action = response_data.get("action")
@@ -356,7 +434,9 @@ def _validate_question_response(
         or not isinstance(raw_fields, list)
     ):
         raise ErrorProcesamiento(
-            "consulta", "La respuesta de Groq no tiene el formato esperado."
+            STAGE_QUESTION,
+            "La respuesta de Groq no tiene el formato esperado.",
+            kind=KIND_INVALID_RESPONSE,
         )
     if action == "out_of_scope":
         return {
