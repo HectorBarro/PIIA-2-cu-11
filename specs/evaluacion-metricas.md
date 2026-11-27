@@ -1,6 +1,6 @@
 ---
 description: Reduce la prueba del modelo de Groq y la evaluación de métricas a 24 documentos por la cuota, repite la prueba con los esquemas revisados para comprobar si el modelo cumple los objetivos de calidad, lleva el resumen de métricas a src/ y muestra el último reporte en la pestaña «Reporte de métricas».
-state: Pendiente
+state: Hecha
 ---
 
 # Spec — Prueba del modelo de Groq y evaluación de métricas acotadas
@@ -26,7 +26,9 @@ Se reutiliza sin cambios salvo lo que se dice en «Qué construir»:
 
 ## Qué construir
 
-> **Estado (26-11-2026):** los puntos 1 a 3 ya están en el código: `--per-type` con 12 por defecto, `METRICS_FIELDS`, `summarize_metrics()` y `load_latest_metrics()` en `metricas.py`, y la sección «Última evaluación» en la app. Donde los puntos dicen «hoy», describen el código anterior a ese cambio. También está el objetivo de coste de los criterios de «Prueba del modelo»: `MAX_DATASET_COST_USD` (10 USD) en el script, el resultado «sin comprobar: falta el coste» cuando no se pasan precios, y sus pruebas en `tests/test_evaluar_metricas.py`. Falta el punto 4.
+> **Estado (26-11-2026):** los puntos 1 a 3 ya están en el código: `--per-type` con 12 por defecto, `METRICS_FIELDS`, `summarize_metrics()` y `load_latest_metrics()` en `metricas.py`, y la sección «Última evaluación» en la app. Donde los puntos dicen «hoy», describen el código anterior a ese cambio. También está el objetivo de coste de los criterios de «Prueba del modelo»: `MAX_DATASET_COST_USD` (10 USD) en el script, el resultado «sin comprobar: falta el coste» cuando no se pasan precios, y sus pruebas en `tests/test_evaluar_metricas.py`.
+>
+> **Estado (27-11-2026):** hecha. El punto 4 se hizo el 26-11-2026 a las 19:01: cumple los cuatro objetivos. Las cifras están en `README.md`, «Tecnologías». La ejecución se lanzó sin precios y el coste se calculó después con los tokens de su CSV.
 >
 > El intento del 19-11-2026 a las 18:25, con `PROMPT_VERSION` 1.2, se cortó por la cuota de Groq tras 8 facturas, así que no cuenta como medición (ver `README.md`, «Tecnologías»).
 

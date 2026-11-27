@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado (23-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas. La app muestra el tipo, la validación y las entidades en tablas editables, deja marcar el resultado como validado por una persona y responde preguntas sobre el documento con el último JSON validado, avisando de los datos que una persona ha corregido, y exporta el resultado corregido a JSON, CSV y Excel. El modelo es `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON. La versión actual de los prompts (`PROMPT_VERSION` 1.2) solo se ha medido con 8 facturas y ningún informe de alta, porque la cuota diaria de Groq cortó la prueba. Falta repetir la medición completa para saber si cumple los objetivos de calidad (punto 4 de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md)). Las mediciones hechas hasta ahora están en «Tecnologías».
+> **Estado (27-11-2026):** están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas. La app muestra el tipo, la validación y las entidades en tablas editables, deja marcar el resultado como validado por una persona y responde preguntas sobre el documento con el último JSON validado, avisando de los datos que una persona ha corregido, y exporta el resultado corregido a JSON, CSV y Excel. El modelo es `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON. La medición del 26-11-2026, con la versión actual de los prompts (`PROMPT_VERSION` 1.2) y 24 documentos, cumple los cuatro objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación, JSON válidos, latencia y coste. Las cifras están en «Tecnologías».
 
 ## Qué es
 
@@ -79,17 +79,29 @@ La verdad de referencia original incluye campos que no aparecen en las imágenes
 - Streamlit para la interfaz ([ADR](decisions/interfaz-streamlit.md)).
 - API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo: `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON, así que no hay otro entre el que elegir. Es un modelo en *preview* y puede retirarse sin aviso; por eso se lee de `GROQ_MODEL`.
 
-  **Qué se ha medido.** Tres ejecuciones de `script/evaluar_metricas.py`, todas con `temperature=0`. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s y coste ≤ 10 USD las 1000 imágenes.
+  **Qué se ha medido.** Cuatro ejecuciones de `script/evaluar_metricas.py`, todas con `temperature=0`. La que vale es la última; las otras se conservan como historia de cómo se llegó a la versión 1.2. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s y coste ≤ 10 USD las 1000 imágenes.
 
   | Fecha | `PROMPT_VERSION` | Muestra | Llegaron al modelo | Clasificación | JSON válidos | Latencia por imagen | Qué la cortó o la invalida |
   |---|---|---|---|---|---|---|---|
   | 11-11-2026 | 1.0 | 40 (20 + 20) | 26 | 25 / 26 (96 %) | 14 / 26 (54 %) | media 3,48 s, p95 6,89 s | Se agotó el límite diario de tokens de Groq (200 000 en el nivel `on_demand`). Además, Groq rechazó 12 extracciones con un 400 `json_validate_failed`. Esquemas anteriores a su revisión. |
   | 19-11-2026, 12:24 | anterior a 1.2: pedía `json_schema` estricto (el CSV no registra la versión exacta) | 24 (12 + 12) | 24 | 22 / 24 (92 %) | 11 / 24 (46 %): 5 facturas y 6 informes de alta | media 2,38 s, p95 3,25 s (11 imágenes) | Groq rechazó con un 400 `json_validate_failed` 11 extracciones y 2 clasificaciones. Esto llevó a la versión 1.2. |
   | 19-11-2026, 18:25 | **1.2 (la actual)** | 24 (12 + 12) | **8, todas facturas** | 8 / 8 | 7 / 8 | media 2,92 s (7 imágenes) | La cuota (429) cortó la prueba: 16 documentos, entre ellos los 12 informes de alta, no llegaron al modelo, y la extracción de la octava factura tampoco. |
+  | **26-11-2026, 19:01** | **1.2 (la actual)** | 24 (12 + 12) | 23 | **23 / 24 (95,8 %)** | **23 / 24 (95,8 %)** | media 2,39 s, p95 2,78 s (23 imágenes) | Nada la invalida. Un informe de alta no llegó al modelo: la clasificación recibió un 429 por el límite diario de tokens, ya casi gastado antes de la ejecución. Cuenta como fallo en la clasificación y en los JSON válidos. |
 
-  **Conclusión.** Ninguna ejecución sirve para saber si el modelo cumple los objetivos. Las dos primeras usaban una forma de pedir la respuesta que ya no existe. La única con la versión actual (1.2) midió 8 facturas, así que no dice nada de los informes de alta y es demasiado pequeña para comparar con los objetivos. Lo único que muestra es que en esas 8 facturas no hubo ningún rechazo `json_validate_failed`, que era el fallo principal de las ejecuciones anteriores. Falta repetir la medición completa con la versión 1.2 y la cuota diaria sin gastar.
+  **Resultado (26-11-2026).** Con `qwen/qwen3.8-27b` y `PROMPT_VERSION` 1.2, el modelo **cumple los cuatro objetivos de calidad**:
 
-  Coste medido el 11-11 (0,80 y 4,00 USD por millón de tokens de entrada y de salida): 0,085 USD la muestra, unos 2,12 USD las 1000 imágenes. Es una cota inferior, porque las llamadas rechazadas no informan de sus tokens.
+  | Objetivo | Umbral | Medido |
+  |---|---|---|
+  | Acierto en clasificación | ≥ 95 % | 23 / 24 (95,8 %); los 23 documentos clasificados, todos bien |
+  | JSON válidos | ≥ 90 % | 23 / 24 (95,8 %); ninguno inválido por formato |
+  | Latencia p95 por imagen | ≤ 10 s | 2,78 s (media 2,39 s) |
+  | Coste de las 1000 imágenes | ≤ 10 USD | 4,66 USD (0,112 USD la muestra) |
+
+  Frente a la verdad de referencia, de los 23 documentos extraídos son correctos 252 de 255 campos (98,8 %), sin ningún campo ausente, y 20 documentos tienen todos sus campos bien. Los 3 campos incorrectos están en 2 facturas y 1 informe de alta, uno en cada documento. Por eso la revisión humana de la app sigue siendo necesaria: un documento de cada ocho trae algún dato mal.
+
+  El tiempo medio por documento del CSV de métricas (43,3 s) no es la latencia del modelo: incluye las esperas de los reintentos por el límite de uso de Groq. La latencia de las llamadas es la de la tabla.
+
+  La ejecución se hizo sin precios, así que el script dio «sin comprobar: falta el coste». El coste se calculó después, con la misma fórmula que el script, a partir de los tokens que guardó `prueba_modelo_20261126-1901.csv` (99 714 de entrada y 7 996 de salida) y los precios de Groq para este modelo: 0,80 USD por millón de tokens de entrada y 4,00 USD por millón de salida. Es una cota inferior, porque la llamada rechazada con el 429 no informa de sus tokens.
 
   Los CSV de cada ejecución se guardan en `output/`, que no se versiona. Las cifras de esta tabla están copiadas de ellos.
 - Ruff como linter y formateador, y pytest para las pruebas.
@@ -145,7 +157,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Hecha |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Hecha |
-| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Pendiente: falta el punto 4 (repetir la medición) |
+| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Hecha |
 | [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
 
 La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec; `consulta-documento.md` solo cubre lo que se añade sobre ellos.
