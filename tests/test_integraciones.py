@@ -525,6 +525,107 @@ def test_extraer_campo_adicional_informa_si_no_se_encuentra(monkeypatch):
         integraciones.extraer_campo_adicional(JPEG_BYTES, "room number", result)
 
 
+def _corrected_bill():
+    result = {
+        "document_type": "bill",
+        "entities": {"patient": {"name": "Amit Singh"}, "hospital": "Lilavati"},
+        "additional_fields": {},
+    }
+    validated = {"patient": {"name": "Amit Singh Jr."}, "hospital": "Lilavati"}
+    return result, validated
+
+
+def test_campo_adicional_corregido_devuelve_el_valor_validado(monkeypatch):
+    # El modelo lee en la imagen el valor original, pero una persona lo corrigió.
+    client = FakeModelClient(
+        additional_field_content='{"found":true,"value":"amit singh"}'
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result, validated = _corrected_bill()
+
+    extracted = integraciones.extraer_campo_adicional(
+        JPEG_BYTES, "nombre del paciente", result, entidades_validadas=validated
+    )
+
+    assert extracted == {"nombre del paciente": "Amit Singh Jr."}
+
+
+def test_campo_adicional_por_nombre_natural_usa_el_json_validado(monkeypatch):
+    # La imagen daría otro texto, pero la consulta al JSON validado ya lo resuelve.
+    client = FakeModelClient(
+        question_content=(
+            '{"status":"answered","answer":"x",'
+            '"evidence":[{"source":"entities","field":"patient.name"}]}'
+        ),
+        additional_field_content='{"found":true,"value":"A. Singh"}',
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result, validated = _corrected_bill()
+
+    extracted = integraciones.extraer_campo_adicional(
+        JPEG_BYTES, "nombre del paciente", result, entidades_validadas=validated
+    )
+
+    assert extracted == {"nombre del paciente": "Amit Singh Jr."}
+    assert [call[0] for call in client.calls] == ["answer_question"]
+    # La consulta usa el JSON validado y no lleva la imagen.
+    assert client.calls[0][1]["entities"] == validated
+
+
+def test_campo_adicional_sin_correcciones_no_consulta_el_json(monkeypatch):
+    client = FakeModelClient()
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result, _ = _corrected_bill()
+
+    integraciones.extraer_campo_adicional(
+        JPEG_BYTES,
+        "número de habitación",
+        result,
+        entidades_validadas=result["entities"],
+    )
+
+    assert [call[0] for call in client.calls] == ["extract_additional_field"]
+
+
+def test_campo_adicional_pedido_por_su_ruta_no_llama_al_modelo(monkeypatch):
+    client = FakeModelClient()
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result, validated = _corrected_bill()
+
+    extracted = integraciones.extraer_campo_adicional(
+        JPEG_BYTES, "Patient.Name", result, entidades_validadas=validated
+    )
+
+    assert extracted == {"Patient.Name": "Amit Singh Jr."}
+    assert client.calls == []
+
+
+def test_campo_adicional_sin_correccion_conserva_lo_que_lee_el_modelo(monkeypatch):
+    client = FakeModelClient()
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result, validated = _corrected_bill()
+
+    extracted = integraciones.extraer_campo_adicional(
+        JPEG_BYTES, "número de habitación", result, entidades_validadas=validated
+    )
+
+    assert extracted == {"número de habitación": "Habitación 12"}
+
+
+def test_campo_adicional_vaciado_al_validar_no_devuelve_el_original(monkeypatch):
+    client = FakeModelClient(
+        additional_field_content='{"found":true,"value":"Amit Singh"}'
+    )
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result, _ = _corrected_bill()
+    validated = {"patient": {"name": None}, "hospital": "Lilavati"}
+
+    with pytest.raises(ErrorProcesamiento, match="sin dato"):
+        integraciones.extraer_campo_adicional(
+            JPEG_BYTES, "nombre del paciente", result, entidades_validadas=validated
+        )
+
+
 def _question_client(monkeypatch, fields):
     """Cliente simulado cuyo plan de consulta elige los campos de `fields`."""
     client = FakeModelClient(

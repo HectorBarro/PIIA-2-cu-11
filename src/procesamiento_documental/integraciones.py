@@ -444,10 +444,17 @@ def extraer_campo_adicional(
     resultado: ResultadoProcesamiento | None,
     *,
     model_client: ModelClient | None = None,
+    entidades_validadas: dict | None = None,
 ) -> dict[str, str]:
     """Extrae un campo visible en la imagen, separado del esquema original.
 
-    Sin `model_client`, crea el cliente desde el entorno.
+    Sin `model_client`, crea el cliente desde el entorno. Con
+    `entidades_validadas`, el último JSON que validó una persona, un campo que
+    ella corrigió devuelve su valor validado y no el que lee el modelo en la
+    imagen. Lo reconoce porque el nombre pedido es la ruta del campo, porque
+    una consulta al JSON validado, sin la imagen, lo relaciona con ese campo
+    («nombre del paciente» con `patient.name`) o porque el modelo lee el valor
+    original que la persona corrigió.
     """
     field_name = nombre_campo.strip()
     if not field_name:
@@ -472,7 +479,21 @@ def extraer_campo_adicional(
             STAGE_ADDITIONAL_FIELD, str(error), kind=KIND_IMAGE
         ) from error
 
+    corrections = _scalar_corrections(resultado, entidades_validadas)
+    by_path = next(
+        (c for c in corrections if c["field"].casefold() == field_name.casefold()),
+        None,
+    )
+    if by_path is not None:
+        return {field_name: _validated_text(by_path, field_name)}
+
     client = model_client or _model_client()
+    corrected_by_name = _correction_named(
+        field_name, resultado, entidades_validadas, corrections, client
+    )
+    if corrected_by_name is not None:
+        return {field_name: _validated_text(corrected_by_name, field_name)}
+
     try:
         response = client.extract_additional_field(
             resultado["document_type"], image_data_url, field_name
@@ -510,7 +531,84 @@ def extraer_campo_adicional(
             f"No se encontró el campo {field_name!r} en el documento.",
             kind=KIND_FIELD_NOT_FOUND,
         )
+    corrected = next(
+        (c for c in corrections if _same_value(c["original"], value)), None
+    )
+    if corrected is not None:
+        return {field_name: _validated_text(corrected, field_name)}
     return {field_name: value}
+
+
+def _scalar_corrections(
+    resultado: ResultadoProcesamiento, entidades_validadas: dict | None
+) -> list[EntityChange]:
+    """Campos de valor simple que una persona corrigió respecto al modelo."""
+    entities = resultado.get("entities")
+    if not isinstance(entities, dict) or not isinstance(entidades_validadas, dict):
+        return []
+    scalar = (str, int, float)
+    return [
+        change
+        for change in entity_changes(entities, entidades_validadas)
+        if isinstance(change["original"], scalar)
+        and not isinstance(change["original"], bool)
+        and (change["validated"] is None or isinstance(change["validated"], scalar))
+    ]
+
+
+def _correction_named(
+    field_name: str,
+    resultado: ResultadoProcesamiento,
+    entidades_validadas: dict | None,
+    corrections: list[EntityChange],
+    client: ModelClient,
+) -> EntityChange | None:
+    """La corrección humana a la que se refiere un nombre en lenguaje natural.
+
+    Pregunta sobre el JSON validado, sin la imagen, a qué ruta se refiere el
+    nombre, como hace el chat. Si esa ruta es un campo corregido, devuelve su
+    cambio. Si la consulta falla, devuelve `None` y se sigue con la imagen.
+    """
+    if not corrections:
+        return None
+    try:
+        answer = responder_pregunta(
+            f"Valor de «{field_name}»",
+            resultado,
+            entidades_validadas=entidades_validadas,
+            model_client=client,
+        )
+    except ErrorProcesamiento:
+        return None
+    if answer["status"] != "answered":
+        return None
+    paths = {
+        item["field"] for item in answer["evidence"] if item["source"] == "entities"
+    }
+    return next((c for c in corrections if c["field"] in paths), None)
+
+
+def _validated_text(change: EntityChange, field_name: str) -> str:
+    """El valor validado de un campo corregido, o el error si lo vació."""
+    validated = change["validated"]
+    if validated is None or (isinstance(validated, str) and not validated.strip()):
+        raise ErrorProcesamiento(
+            STAGE_ADDITIONAL_FIELD,
+            f"El campo {field_name!r} se ha dejado sin dato al validar el documento.",
+            kind=KIND_FIELD_NOT_FOUND,
+        )
+    return str(validated)
+
+
+def _same_value(original: object, extracted: str) -> bool:
+    """Si el texto leído en la imagen es el valor original del modelo."""
+    first, second = str(original).strip(), extracted.strip()
+    if first.casefold() == second.casefold():
+        return True
+    try:
+        return float(first) == float(second)
+    except ValueError:
+        return False
 
 
 def _question_context(

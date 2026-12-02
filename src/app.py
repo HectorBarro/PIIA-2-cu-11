@@ -1086,7 +1086,13 @@ with chat_tab:
             try:
                 with st.spinner("Buscando el campo en la imagen..."):
                     extracted_field = extraer_campo_adicional(
-                        image_bytes, field_name, current_result, model_client=client
+                        image_bytes,
+                        field_name,
+                        current_result,
+                        model_client=client,
+                        entidades_validadas=st.session_state.get("document_reviews", {})
+                        .get(document_key, {})
+                        .get("validated_entities"),
                     )
             except ErrorProcesamiento as error:
                 _show_error(error.message, str(error))
