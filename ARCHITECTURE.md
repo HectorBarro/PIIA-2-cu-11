@@ -180,8 +180,10 @@ detalle de cada uno está en la tabla siguiente.
    valida el contenido y convierte cada página PDF a PNG.
 2. `localizacion.recognize_pages()` ejecuta RapidOCR local y asigna a cada bloque
    un ID estable, número de página, texto y caja.
-3. La persona selecciona un perfil o pide una propuesta basada en los bloques
-   OCR. Puede editar campos, grupos y tipos; solo se guarda al confirmar en
+3. Por defecto, `integraciones.detectar_perfil()` elige entre los perfiles
+   guardados el que encaja con el texto OCR (o ninguno, y entonces se propone uno
+   nuevo). La persona también puede seleccionar un perfil o pedir una propuesta
+   basada en los bloques OCR. Puede editar campos, grupos y tipos; solo se guarda al confirmar en
    `data/profiles/`.
 4. `cliente.ModelClient.extract_with_profile()` envía los bloques y el esquema
    JSON derivado del perfil a Groq. La respuesta incluye datos y referencias a

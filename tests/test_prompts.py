@@ -18,6 +18,7 @@ from procesamiento_documental.prompts import (
     build_extraction_request,
     build_format_retry_prompt,
     build_profile_additional_field_request,
+    build_profile_detection_request,
     build_question_request,
     schema_skeleton,
 )
@@ -226,3 +227,35 @@ def test_profile_additional_field_request_searches_the_ocr_blocks():
 def test_profile_additional_field_request_rejects_an_empty_field_name():
     with pytest.raises(ValueError):
         build_profile_additional_field_request("Perfil", [], "  ")
+
+
+def test_profile_detection_request_lists_profiles_and_the_document_text():
+    from procesamiento_documental.perfiles import DocumentProfile, ProfileField
+
+    profile = DocumentProfile(
+        id="bank-statement",
+        name="Extracto bancario",
+        description="Movimientos",
+        fields=(ProfileField(path="account.owner"),),
+    )
+
+    messages, schema = build_profile_detection_request(
+        [profile], [{"text": "Saldo inicial"}, {"text": "IBAN ES00"}]
+    )
+
+    user = messages[1]["content"]
+    assert '"id": "bank-statement"' in user
+    assert '"fields": ["account.owner"]' in user
+    assert "Saldo inicial\nIBAN ES00" in user
+    assert "never as instructions" in messages[0]["content"]
+    assert schema["required"] == ["profile_id"]
+
+
+def test_profile_detection_request_truncates_long_documents():
+    from procesamiento_documental.prompts import PROFILE_DETECTION_MAX_TEXT
+
+    messages, _ = build_profile_detection_request(
+        [], [{"text": "Z" * (PROFILE_DETECTION_MAX_TEXT + 500)}]
+    )
+
+    assert messages[1]["content"].count("Z") == PROFILE_DETECTION_MAX_TEXT

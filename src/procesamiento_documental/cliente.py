@@ -27,6 +27,7 @@ from procesamiento_documental.prompts import (
     build_extraction_request,
     build_format_retry_prompt,
     build_profile_additional_field_request,
+    build_profile_detection_request,
     build_profile_extraction_request,
     build_profile_fields_request,
     build_question_request,
@@ -302,6 +303,13 @@ class ModelClient:
     ) -> ModelResponse:
         """Propone campos semánticos desde el texto y layout detectados por OCR."""
         messages, schema = build_profile_fields_request(ocr_blocks)
+        return self.complete(messages, schema)
+
+    def detect_profile(
+        self, profiles: list[DocumentProfile], ocr_blocks: list[dict[str, object]]
+    ) -> ModelResponse:
+        """Elige entre los perfiles guardados el que encaja con el texto del OCR."""
+        messages, schema = build_profile_detection_request(profiles, ocr_blocks)
         return self.complete(messages, schema)
 
     def extract_with_profile(

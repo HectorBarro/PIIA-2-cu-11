@@ -10,6 +10,7 @@ from procesamiento_documental import integraciones
 from procesamiento_documental.cliente import ModelClient, ModelError, ModelResponse
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
+    detectar_perfil,
     extraer_con_perfil,
     procesar_documento,
     proponer_perfil,
@@ -1048,3 +1049,66 @@ def test_campo_adicional_con_perfil_no_encontrado_informa_del_campo():
         integraciones.extraer_campo_adicional_con_perfil(
             OCR_BLOCKS, "BIC", PROFILE_RESULT, model_client=client
         )
+
+
+class FakeDetectionClient:
+    def __init__(self, content=None, error=None):
+        self.content = content
+        self.error = error
+        self.calls = []
+
+    def detect_profile(self, profiles, blocks):
+        self.calls.append((profiles, blocks))
+        if self.error:
+            raise self.error
+        return ModelResponse(self.content, 0.1, 10, 2, 1)
+
+
+_BANK = DocumentProfile(
+    id="bank-statement",
+    name="Extracto bancario",
+    description="Movimientos de una cuenta",
+    fields=(ProfileField(path="account.owner"),),
+)
+_INVOICE = DocumentProfile(
+    id="invoice",
+    name="Factura",
+    description="Factura de venta",
+    fields=(ProfileField(path="total", type="number"),),
+)
+
+
+def test_detectar_perfil_devuelve_el_perfil_que_elige_el_modelo():
+    client = FakeDetectionClient('{"profile_id": "invoice"}')
+    blocks = [{"block_id": "p1-b1", "text": "FACTURA"}]
+
+    profile = detectar_perfil(client, [_BANK, _INVOICE], blocks)
+
+    assert profile == _INVOICE
+    assert client.calls == [([_BANK, _INVOICE], blocks)]
+
+
+def test_detectar_perfil_devuelve_none_si_ninguno_encaja():
+    client = FakeDetectionClient('{"profile_id": null}')
+
+    assert detectar_perfil(client, [_BANK], []) is None
+
+
+def test_detectar_perfil_ignora_un_id_que_no_existe():
+    client = FakeDetectionClient('{"profile_id": "inventado"}')
+
+    assert detectar_perfil(client, [_BANK, _INVOICE], []) is None
+
+
+def test_detectar_perfil_sin_perfiles_no_llama_al_modelo():
+    client = FakeDetectionClient('{"profile_id": "invoice"}')
+
+    assert detectar_perfil(client, [], []) is None
+    assert client.calls == []
+
+
+def test_detectar_perfil_traduce_los_errores_del_modelo():
+    with pytest.raises(ErrorProcesamiento, match="detección de perfil"):
+        detectar_perfil(FakeDetectionClient(error=ModelError("caído")), [_BANK], [])
+    with pytest.raises(ErrorProcesamiento, match="JSON válido"):
+        detectar_perfil(FakeDetectionClient("no es json"), [_BANK], [])

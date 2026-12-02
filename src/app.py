@@ -32,6 +32,7 @@ from procesamiento_documental.ingesta import (
 from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
     IntegracionPendienteError,
+    detectar_perfil,
     extraer_campo_adicional,
     extraer_campo_adicional_con_perfil,
     extraer_con_perfil,
@@ -83,6 +84,8 @@ from procesamiento_documental.tablas_perfil import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "output"
 EVALUATION_COMMAND = "python script/evaluar_metricas.py"
+# Opción del selector que elige el perfil guardado que encaja con el documento.
+AUTO_PROFILE = "__auto__"
 
 load_dotenv(PROJECT_ROOT / ".env")
 
@@ -561,6 +564,9 @@ def _show_profile_setup(
 ) -> None:
     """Permite proponer, editar y guardar perfiles antes de extraer datos."""
     drafts = st.session_state.setdefault("profile_drafts", {})
+    notice = st.session_state.get("profile_notices", {}).pop(document_key, None)
+    if notice:
+        st.info(notice)
     if profile_choice == "__create_profile__":
         draft_data = drafts.get(document_key)
         if draft_data is not None:
@@ -1131,19 +1137,21 @@ with st.sidebar:
                 st.error(f"No se pudieron cargar los perfiles: {error}")
                 available_profiles = []
             profile_ids = [profile.id for profile in available_profiles]
-            profile_options = ["__create_profile__", *profile_ids]
+            profile_options = [AUTO_PROFILE, "__create_profile__", *profile_ids]
             if "profile_to_select" in st.session_state:
                 st.session_state["profile_choice"] = st.session_state.pop(
                     "profile_to_select"
                 )
             if st.session_state.get("profile_choice") not in profile_options:
-                st.session_state["profile_choice"] = "__create_profile__"
+                st.session_state["profile_choice"] = AUTO_PROFILE
             profile_choice = st.selectbox(
                 "Perfil documental",
                 profile_options,
                 key="profile_choice",
                 format_func=lambda profile_id: (
-                    "Proponer un perfil nuevo con OCR"
+                    "Detectar automáticamente"
+                    if profile_id == AUTO_PROFILE
+                    else "Proponer un perfil nuevo con OCR"
                     if profile_id == "__create_profile__"
                     else next(
                         profile.name
@@ -1151,8 +1159,12 @@ with st.sidebar:
                         if profile.id == profile_id
                     )
                 ),
+                help=(
+                    "«Detectar automáticamente» elige entre tus perfiles guardados "
+                    "el que encaja con el documento al procesarlo."
+                ),
             )
-            if profile_choice != "__create_profile__":
+            if profile_choice not in (AUTO_PROFILE, "__create_profile__"):
                 selected_profile = ProfileStore().get(profile_choice)
 
     st.divider()
@@ -1168,6 +1180,9 @@ with st.sidebar:
             "Clasificación",
             _format_document_type(current_result.get("document_type")),
         )
+        if current_result.get("profile_detected"):
+            detected_name = current_result.get("profile_name")
+            st.caption(f"Perfil detectado automáticamente: {detected_name}")
         elapsed = current_result.get("processing_seconds")
         st.metric(
             "Tiempo de proceso",
@@ -1239,6 +1254,14 @@ with document_tab:
 
         with extraction_column:
             st.markdown("#### Datos extraídos")
+            if isinstance(current_result, dict) and current_result.get(
+                "profile_detected"
+            ):
+                detected_id = current_result["profile_id"]
+                st.success(
+                    f"Perfil detectado automáticamente: {detected_id}.",
+                    icon=":material/auto_awesome:",
+                )
             if isinstance(current_result, dict):
                 _show_result(document_key, document_name, current_result)
             else:
@@ -1251,7 +1274,11 @@ with document_tab:
         st.divider()
         process_column, status_column = st.columns([1, 3], vertical_alignment="center")
         with process_column:
-            profile_ready = is_dataset_document or selected_profile is not None
+            profile_ready = (
+                is_dataset_document
+                or selected_profile is not None
+                or profile_choice == AUTO_PROFILE
+            )
             process_clicked = st.button(
                 "Procesar documento",
                 type="primary",
@@ -1307,18 +1334,42 @@ with document_tab:
                                     "OCR",
                                     "No se detectó texto legible en el documento.",
                                 )
-                            extraction_result = extraer_con_perfil(
-                                client, selected_profile, lines
+                            active_profile = selected_profile
+                            if profile_choice == AUTO_PROFILE:
+                                active_profile = detectar_perfil(
+                                    client, ProfileStore().list_profiles(), lines
+                                )
+                            extraction_result = (
+                                extraer_con_perfil(client, active_profile, lines)
+                                if active_profile is not None
+                                else None
                             )
-                    except (ErrorOCR, ErrorProcesamiento, ValueError) as error:
+                    except (
+                        ErrorOCR,
+                        ErrorProcesamiento,
+                        ProfileError,
+                        ValueError,
+                    ) as error:
                         st.error(str(error))
                         extraction_result = None
+                    else:
+                        if active_profile is None:
+                            # Ningún perfil encaja: se pasa a proponer uno nuevo.
+                            st.session_state.setdefault("profile_notices", {})[
+                                document_key
+                            ] = (
+                                "Ningún perfil guardado encaja con este documento. "
+                                "Propón uno nuevo a partir del OCR."
+                            )
+                            st.session_state["profile_to_select"] = "__create_profile__"
+                            st.rerun()
                     if extraction_result is not None:
                         response = extraction_result["extraction"]
                         processed_result = {
-                            "document_type": selected_profile.id,
-                            "profile_id": selected_profile.id,
-                            "profile_name": selected_profile.name,
+                            "document_type": active_profile.id,
+                            "profile_id": active_profile.id,
+                            "profile_name": active_profile.name,
+                            "profile_detected": profile_choice == AUTO_PROFILE,
                             "processing_seconds": response.latency_s,
                             "entities": extraction_result["entities"],
                             "validation": extraction_result["validation"],
@@ -1345,7 +1396,7 @@ with document_tab:
                     st.session_state.get("document_reviews", {}).pop(document_key, None)
                     st.rerun()
             else:
-                if not is_dataset_document and selected_profile is None:
+                if not is_dataset_document and not profile_ready:
                     st.caption("Selecciona o crea un perfil antes de extraer.")
                 else:
                     st.caption("Pulsa el botón para extraer los datos.")

@@ -159,6 +159,31 @@ def proponer_perfil(
         ) from error
 
 
+def detectar_perfil(
+    client: ModelClient,
+    profiles: list[DocumentProfile],
+    ocr_blocks: list[dict[str, object]],
+) -> DocumentProfile | None:
+    """Elige el perfil guardado que encaja con el documento, o `None` si ninguno.
+
+    Una respuesta que no es un id de la lista cuenta como «ninguno»: el modelo no
+    puede asignar un perfil que no existe.
+    """
+    if not profiles:
+        return None
+    try:
+        response = client.detect_profile(profiles, ocr_blocks)
+    except ModelError as error:
+        raise ErrorProcesamiento("detección de perfil", str(error)) from error
+    try:
+        profile_id = json.loads(response.content).get("profile_id")
+    except (json.JSONDecodeError, AttributeError) as error:
+        raise ErrorProcesamiento(
+            "detección de perfil", "Groq no devolvió un JSON válido."
+        ) from error
+    return next((p for p in profiles if p.id == profile_id), None)
+
+
 def extraer_con_perfil(
     client: ModelClient,
     profile: DocumentProfile,

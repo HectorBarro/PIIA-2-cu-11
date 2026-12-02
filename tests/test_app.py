@@ -1432,3 +1432,162 @@ def test_additional_fields_location_without_ocr_says_so(app):
     (table,) = _location_tables(app)
     assert set(table["Ubicación"]) == {"Sin OCR"}
     assert table["Izquierda"].isna().all()
+
+
+def _two_profiles(monkeypatch, tmp_path):
+    profile_store_init = ProfileStore.__init__
+    monkeypatch.setattr(
+        ProfileStore,
+        "__init__",
+        lambda self, directory=None: profile_store_init(self, tmp_path),
+    )
+    ProfileStore().save(
+        DocumentProfile(
+            id="account-document",
+            name="Documento de cuenta",
+            description="Datos de una cuenta",
+            fields=(ProfileField(path="account.owner", required=True),),
+        )
+    )
+
+
+def _upload_pdf(app):
+    output = io.BytesIO()
+    Image.new("RGB", (20, 20), color="white").save(output, format="PDF")
+    app.run()
+    app.radio[0].set_value("Subir documentos").run()
+    app.file_uploader[0].set_value(
+        ("account.pdf", output.getvalue(), "application/pdf")
+    ).run()
+
+
+def _profile_selector(app):
+    return next(s for s in app.selectbox if s.label == "Perfil documental")
+
+
+def _patch_detection(monkeypatch, profile_id):
+    class DetectionClient:
+        def detect_profile(self, _profiles, _blocks):
+            return ModelResponse(json.dumps({"profile_id": profile_id}), 0.1, 5, 1, 1)
+
+        def extract_with_profile(self, _profile, _blocks):
+            return ModelResponse(
+                '{"data":{"account":{"owner":"Alex"}},'
+                '"evidence":{"account.owner":["p1-b1"]}}',
+                0.2,
+                20,
+                4,
+                1,
+            )
+
+    client = DetectionClient()
+    monkeypatch.setattr(
+        "procesamiento_documental.cliente.ModelClient.from_env",
+        classmethod(lambda _cls: client),
+    )
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.recognize_pages",
+        lambda _pages: [
+            {
+                "block_id": "p1-b1",
+                "page": 1,
+                "text": "Account holder Alex",
+                "box": (1, 2, 20, 10),
+                "confidence": 0.9,
+            }
+        ],
+    )
+
+
+def _uploaded_result(app):
+    return next(
+        r
+        for k, r in app.session_state["document_results"].items()
+        if k.startswith("upload:")
+    )
+
+
+def test_uploaded_documents_default_to_automatic_profile_detection(
+    app, monkeypatch, tmp_path
+):
+    _two_profiles(monkeypatch, tmp_path)
+    _patch_detection(monkeypatch, "account-document")
+    st.cache_resource.clear()
+
+    try:
+        _upload_pdf(app)
+
+        selector = _profile_selector(app)
+        assert selector.value == "__auto__"
+        assert selector.options[0] == "Detectar automáticamente"
+        assert not _button(app, "Procesar documento").disabled
+    finally:
+        st.cache_resource.clear()
+
+
+def test_automatic_detection_extracts_with_the_detected_profile(
+    app, monkeypatch, tmp_path
+):
+    _two_profiles(monkeypatch, tmp_path)
+    _patch_detection(monkeypatch, "account-document")
+    st.cache_resource.clear()
+
+    try:
+        _upload_pdf(app)
+        _button(app, "Procesar documento").click().run()
+
+        assert not app.exception
+        result = _uploaded_result(app)
+        assert result["profile_id"] == "account-document"
+        assert result["profile_name"] == "Documento de cuenta"
+        assert result["profile_detected"] is True
+        assert result["entities"] == {"account": {"owner": "Alex"}}
+        # El selector sigue en automatico para el siguiente documento.
+        assert _profile_selector(app).value == "__auto__"
+        assert any(
+            s.value == "Perfil detectado automáticamente: account-document."
+            for s in app.success
+        )
+    finally:
+        st.cache_resource.clear()
+
+
+def test_automatic_detection_without_a_match_moves_to_proposing_a_profile(
+    app, monkeypatch, tmp_path
+):
+    _two_profiles(monkeypatch, tmp_path)
+    _patch_detection(monkeypatch, None)
+    st.cache_resource.clear()
+
+    try:
+        _upload_pdf(app)
+        _button(app, "Procesar documento").click().run()
+
+        assert not app.exception
+        # No se extrae nada: aun no hay resultado para el documento subido.
+        results = app.session_state.get("document_results", {})
+        assert not any(k.startswith("upload:") for k in results)
+        assert _profile_selector(app).value == "__create_profile__"
+        assert any("Ningún perfil guardado encaja" in i.value for i in app.info)
+    finally:
+        st.cache_resource.clear()
+
+
+def test_choosing_a_profile_by_hand_skips_the_detection(app, monkeypatch, tmp_path):
+    _two_profiles(monkeypatch, tmp_path)
+    # Si se llamara a la deteccion, devolveria un perfil que no es el elegido.
+    _patch_detection(monkeypatch, "bill")
+    st.cache_resource.clear()
+
+    try:
+        _upload_pdf(app)
+        _profile_selector(app).set_value("account-document").run()
+        _button(app, "Procesar documento").click().run()
+
+        assert not app.exception
+        result = _uploaded_result(app)
+        assert result["profile_id"] == "account-document"
+        assert result["profile_detected"] is False
+        assert not any("detectado automáticamente" in s.value for s in app.success)
+    finally:
+        st.cache_resource.clear()
