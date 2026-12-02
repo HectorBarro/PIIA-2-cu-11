@@ -1107,3 +1107,58 @@ def test_generic_profile_additional_field_is_extracted_from_ocr_validated_and_ex
         assert exported[-1][3:] == (True, {"IBAN": "ES12 3456"})
     finally:
         st.cache_resource.clear()
+
+
+def test_references_can_be_expanded_into_a_large_dialog(app, monkeypatch):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    box = (10, 20, 80, 40)
+    draw_calls = []
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_ocr"] = {
+        key: {
+            "lines": [{"text": "Amit Singh", "box": box, "confidence": 0.95}],
+            "error": None,
+        }
+    }
+    app.session_state["chat_histories"] = {
+        key: [
+            {
+                "role": "assistant",
+                "content": "El paciente es Amit Singh.",
+                "evidence": [
+                    {
+                        "source": "entities",
+                        "field": "patient.name",
+                        "value": "Amit Singh",
+                    }
+                ],
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_evidence_boxes",
+        lambda image, boxes: draw_calls.append(boxes) or image,
+    )
+
+    def reference_tables():
+        return [
+            element
+            for element in app.dataframe
+            if list(element.value.columns) == ["Origen", "Campo", "Valor"]
+        ]
+
+    app.run()
+
+    assert not app.exception
+    assert len(reference_tables()) == 1
+    assert len(draw_calls) == 1
+
+    _button(app, "Ampliar").click().run()
+
+    # La tabla y la imagen con sus cajas se repiten en el diálogo.
+    assert not app.exception
+    assert len(reference_tables()) == 2
+    assert len(draw_calls) == 3

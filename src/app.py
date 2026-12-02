@@ -827,6 +827,22 @@ def _show_evidence_image(
         st.caption(f"No se pudo localizar con fiabilidad en la imagen: {fields}.")
 
 
+@st.dialog("Referencias de la respuesta", width="large")
+def _show_references_dialog(
+    evidence: list[dict[str, object]],
+    image_bytes: bytes | None,
+    ocr_evidence: object,
+    ocr_result: dict[str, object] | None,
+) -> None:
+    """La tabla de referencias y la imagen con sus cajas, en una ventana grande."""
+    st.caption("Campos que respaldan la respuesta")
+    st.dataframe(_evidence_table(evidence), hide_index=True, width="stretch")
+    if image_bytes is not None:
+        _show_evidence_image(
+            image_bytes, _evidence_with_blocks(evidence, ocr_evidence), ocr_result
+        )
+
+
 def _report_row(
     name: str, origin: str, expected_type: str | None, result: object
 ) -> dict[str, object]:
@@ -1269,7 +1285,7 @@ with chat_tab:
     history = (
         chat_histories.setdefault(document_key, []) if document_key is not None else []
     )
-    for message in history:
+    for index, message in enumerate(history):
         with st.chat_message(message["role"]):
             evidence = message.get("evidence", [])
             if evidence:
@@ -1287,6 +1303,12 @@ with chat_tab:
                 references = None
             if references is not None:
                 with references:
+                    expand = st.button(
+                        "Ampliar",
+                        icon=":material/open_in_full:",
+                        key=f"expand-references:{document_key}:{index}",
+                        width="stretch",
+                    )
                     st.caption("Campos que respaldan la respuesta")
                     st.dataframe(
                         _evidence_table(evidence),
@@ -1301,6 +1323,13 @@ with chat_tab:
                             ),
                             ocr_result,
                         )
+                if expand:
+                    _show_references_dialog(
+                        evidence,
+                        image_bytes,
+                        current_result.get("ocr_evidence", {}),
+                        ocr_result,
+                    )
             # Varias evidencias pueden compartir un cambio: se muestra una vez.
             corrected_fields = {
                 change["field"]: change["original"]
