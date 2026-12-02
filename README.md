@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado:** además del flujo de evaluación médica existente, la app permite subir imágenes o PDF, proponer perfiles desde OCR, editarlos y guardarlos localmente, extraer datos con ese perfil, revisarlos, consultarlos y exportarlos. Los documentos médicos del dataset siguen usando el flujo de clasificación y extracción original.
+> **Estado (27-11-2026):** además del flujo de evaluación médica, la app permite subir imágenes o PDF, proponer perfiles desde OCR, editarlos y guardarlos localmente, extraer datos con ese perfil, revisarlos, consultarlos y exportarlos. Están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas. La app muestra el tipo, la validación y las entidades en tablas editables, deja marcar el resultado como validado por una persona y responde preguntas sobre el documento con el último JSON validado, avisando de los datos que una persona ha corregido, y exporta el resultado corregido a JSON, CSV y Excel. El modelo es `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON. La medición del 26-11-2026, con la versión 1.2 de los prompts (`PROMPT_VERSION`) y 24 documentos, cumple los cuatro objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación, JSON válidos, latencia y coste. Las cifras están en «Tecnologías». La versión actual de los prompts es la 1.3, que añade los prompts para perfiles genéricos y aún no se ha evaluado.
 
 ## Qué es
 
@@ -37,10 +37,12 @@ Hoy en día, las organizaciones dedican mucho trabajo manual a leer, clasificar 
 ### Fuera del proyecto
 
 - Entrenar o ajustar (*fine-tuning*) modelos propios.
-- Las cuatro ampliaciones de la planificación. Quedan fuera de este proyecto sin condiciones; ninguna se abordará aunque sobre tiempo:
+- Tres de las cuatro ampliaciones de la planificación. Quedan fuera de este proyecto sin condiciones; ninguna se abordará aunque sobre tiempo:
   - Detección de anomalías y reglas de negocio sobre los datos extraídos.
   - Indicador de evidencia: el fragmento de texto literal en el que se basa cada dato.
   - Inferencia local con vLLM y un modelo abierto, en lugar de la API online.
+
+  La cuarta, el resaltado en la imagen de dónde está cada dato, sí entra, pero de otra forma: las regiones las localiza un OCR que se ejecuta en el equipo, no unas coordenadas pedidas al modelo (ver «Localización OCR» en «Dentro del proyecto»).
 
 ## Equipo
 
@@ -80,17 +82,29 @@ La verdad de referencia original incluye campos que no aparecen en las imágenes
 - RapidOCR para OCR local y `pypdfium2` para renderizar PDF página a página.
 - API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo: `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON, así que no hay otro entre el que elegir. Es un modelo en *preview* y puede retirarse sin aviso; por eso se lee de `GROQ_MODEL`.
 
-  **Qué se ha medido.** Tres ejecuciones de `script/evaluar_metricas.py`, todas con `temperature=0`. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s.
+  **Qué se ha medido.** Cuatro ejecuciones de `script/evaluar_metricas.py`, todas con `temperature=0`. La que vale es la última; las otras se conservan como historia de cómo se llegó a la versión 1.2. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s y coste ≤ 10 USD las 1000 imágenes.
 
   | Fecha | `PROMPT_VERSION` | Muestra | Llegaron al modelo | Clasificación | JSON válidos | Latencia por imagen | Qué la cortó o la invalida |
   |---|---|---|---|---|---|---|---|
   | 11-11-2026 | 1.0 | 40 (20 + 20) | 26 | 25 / 26 (96 %) | 14 / 26 (54 %) | media 3,48 s, p95 6,89 s | Se agotó el límite diario de tokens de Groq (200 000 en el nivel `on_demand`). Además, Groq rechazó 12 extracciones con un 400 `json_validate_failed`. Esquemas anteriores a su revisión. |
   | 19-11-2026, 12:24 | anterior a 1.2: pedía `json_schema` estricto (el CSV no registra la versión exacta) | 24 (12 + 12) | 24 | 22 / 24 (92 %) | 11 / 24 (46 %): 5 facturas y 6 informes de alta | media 2,38 s, p95 3,25 s (11 imágenes) | Groq rechazó con un 400 `json_validate_failed` 11 extracciones y 2 clasificaciones. Esto llevó a la versión 1.2. |
-  | 19-11-2026, 18:25 | **1.2 (última versión evaluada)** | 24 (12 + 12) | **8, todas facturas** | 8 / 8 | 7 / 8 | media 2,92 s (7 imágenes) | La cuota (429) cortó la prueba: 16 documentos, entre ellos los 12 informes de alta, no llegaron al modelo, y la extracción de la octava factura tampoco. |
+  | 19-11-2026, 18:25 | **1.2** | 24 (12 + 12) | **8, todas facturas** | 8 / 8 | 7 / 8 | media 2,92 s (7 imágenes) | La cuota (429) cortó la prueba: 16 documentos, entre ellos los 12 informes de alta, no llegaron al modelo, y la extracción de la octava factura tampoco. |
+  | **26-11-2026, 19:01** | **1.2** | 24 (12 + 12) | 23 | **23 / 24 (95,8 %)** | **23 / 24 (95,8 %)** | media 2,39 s, p95 2,78 s (23 imágenes) | Nada la invalida. Un informe de alta no llegó al modelo: la clasificación recibió un 429 por el límite diario de tokens, ya casi gastado antes de la ejecución. Cuenta como fallo en la clasificación y en los JSON válidos. |
 
-  **Conclusión.** Ninguna ejecución sirve para saber si el modelo cumple los objetivos. Las dos primeras usaban una forma de pedir la respuesta que ya no existe. La última con la versión 1.2 midió 8 facturas, así que no dice nada de los informes de alta y es demasiado pequeña para comparar con los objetivos. Lo único que muestra es que en esas 8 facturas no hubo ningún rechazo `json_validate_failed`, que era el fallo principal de las ejecuciones anteriores. La versión 1.3 añade prompts para perfiles genéricos y aún no se ha evaluado; falta repetir la medición médica con la cuota diaria sin gastar y probar el flujo genérico en documentos representativos.
+  **Resultado (26-11-2026).** Con `qwen/qwen3.8-27b` y `PROMPT_VERSION` 1.2 (la versión 1.3, con los prompts para perfiles genéricos, aún no se ha evaluado), el modelo **cumple los cuatro objetivos de calidad**:
 
-  Coste medido el 11-11 (0,80 y 4,00 USD por millón de tokens de entrada y de salida): 0,085 USD la muestra, unos 2,12 USD las 1000 imágenes. Es una cota inferior, porque las llamadas rechazadas no informan de sus tokens.
+  | Objetivo | Umbral | Medido |
+  |---|---|---|
+  | Acierto en clasificación | ≥ 95 % | 23 / 24 (95,8 %); los 23 documentos clasificados, todos bien |
+  | JSON válidos | ≥ 90 % | 23 / 24 (95,8 %); ninguno inválido por formato |
+  | Latencia p95 por imagen | ≤ 10 s | 2,78 s (media 2,39 s) |
+  | Coste de las 1000 imágenes | ≤ 10 USD | 4,66 USD (0,112 USD la muestra) |
+
+  Frente a la verdad de referencia, de los 23 documentos extraídos son correctos 252 de 255 campos (98,8 %), sin ningún campo ausente, y 20 documentos tienen todos sus campos bien. Los 3 campos incorrectos están en 2 facturas y 1 informe de alta, uno en cada documento. Por eso la revisión humana de la app sigue siendo necesaria: un documento de cada ocho trae algún dato mal.
+
+  El tiempo medio por documento del CSV de métricas (43,3 s) no es la latencia del modelo: incluye las esperas de los reintentos por el límite de uso de Groq. La latencia de las llamadas es la de la tabla.
+
+  La ejecución se hizo sin precios, así que el script dio «sin comprobar: falta el coste». El coste se calculó después, con la misma fórmula que el script, a partir de los tokens que guardó `prueba_modelo_20261126-1901.csv` (99 714 de entrada y 7 996 de salida) y los precios de Groq para este modelo: 0,80 USD por millón de tokens de entrada y 4,00 USD por millón de salida. Es una cota inferior, porque la llamada rechazada con el 429 no informa de sus tokens.
 
   Los CSV de cada ejecución se guardan en `output/`, que no se versiona. Las cifras de esta tabla están copiadas de ellos.
 - Ruff como linter y formateador, y pytest para las pruebas.
@@ -146,7 +160,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`validacion-extraccion.md`](specs/validacion-extraccion.md) | Validar el JSON de extracción contra su esquema y listar los campos ausentes | 2 | Hecha |
 | [`prototipo-streamlit.md`](specs/prototipo-streamlit.md) | Primera versión de la app: cargar, procesar y ver resultados | 3 | Hecha |
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Hecha |
-| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Pendiente: falta el objetivo de coste en el script y el punto 4 (repetir la medición) |
+| [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Hecha |
 | [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
 
 La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec; `consulta-documento.md` solo cubre lo que se añade sobre ellos.
@@ -213,15 +227,18 @@ El JSON nunca se repara en el código: no se rellenan claves ni se borran las qu
 | `src/procesamiento_documental/prompts.py` | Prompts y esquemas para los dos flujos médicos, propuestas de perfiles, extracción OCR genérica y consultas. `PROMPT_VERSION` identifica los prompts usados por la evaluación. |
 | `src/procesamiento_documental/cliente.py` | La única pieza que habla con Groq. `ModelClient.from_env()` lee `GROQ_API_KEY` y `GROQ_MODEL`; ofrece clasificación y extracción médica, propuesta de campos y extracción según perfil. Valida las respuestas y pide corregirlas si no cumplen su esquema. |
 | `src/procesamiento_documental/validacion.py` | `validate_extraction()` comprueba el JSON de extracción contra el esquema de su tipo, formatos incluidos, y lista las rutas de los campos ausentes (`null` o lista vacía). Solo informa: no corrige el JSON, y una respuesta mala del modelo no lanza excepciones. |
-| `src/procesamiento_documental/pipeline.py` | `process_document()` encadena la clasificación, la extracción y la validación de una imagen y devuelve un `DocumentResult`. Ningún fallo del modelo sale como excepción: queda anotado con su etapa (`classification` o `extraction`). |
+| `src/procesamiento_documental/pipeline.py` | `process_document()` encadena la clasificación, la extracción y la validación de una imagen y devuelve un `DocumentResult`. Ningún fallo del modelo sale como excepción: queda anotado con su etapa (`classification` o `extraction`). `normalize_extraction()` guarda `financials.insurance_adjustment` en valor absoluto, como la referencia, aunque la factura lo imprima en negativo, y en los informes de alta deja un procedimiento por objeto: parte por comas lo que el modelo juntó y vuelve a unir los nombres de `PROCEDURES_WITH_COMMA` (los cuatro del dataset con coma en el nombre). Un procedimiento nuevo con coma que no esté en esa lista acabaría partido. |
 | `src/procesamiento_documental/metricas.py` | `compare_extraction()` compara una extracción con su verdad de referencia y cuenta los campos evaluables, los correctos y los ausentes. |
 | `src/procesamiento_documental/tablas.py` | `entities_to_tables()` reparte el JSON de extracción en las tablas del tipo de documento: `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. `tables_to_entities()` es su inversa: reconstruye el JSON desde las tablas, ya editadas, con el tipo que el esquema da a cada campo. `validate_tables()` valida ese JSON con `validate_extraction()`. |
 | `src/procesamiento_documental/revision.py` | `entity_changes()` lista los campos en los que el JSON validado por una persona no vale lo mismo que el que extrajo el modelo, con los dos valores. Las listas se comparan enteras, y `null`, una lista vacía, un texto en blanco y una clave ausente cuentan como el mismo valor. |
 | `src/procesamiento_documental/exportacion.py` | `to_json_bytes()`, `to_csv_bytes()` y `to_excel_bytes()` generan en memoria, sin escribir en disco, los ficheros de exportación del resultado de un documento. `export_file_name()` da su nombre: `<imagen>_entidades.<extensión>`. |
-| `src/procesamiento_documental/mensajes.py` | `model_error_message()` traduce un fallo del modelo (etapa, tipo, código HTTP y código de error de Groq) a un `UserMessage` en castellano: qué ha pasado (`problem`) y qué hacer (`action`). Cubre el 400 `json_validate_failed`, otros 400, 401, 403, 404, 413, 429, 5xx, los fallos de conexión y las respuestas inutilizables; lo demás recibe un mensaje genérico. |
-| `src/procesamiento_documental/integraciones.py` | Fachada de la app: conserva el flujo médico, propone y valida perfiles, extrae y valida datos con OCR, y responde preguntas sobre cualquier perfil. |
+| `src/procesamiento_documental/mensajes.py` | `model_error_message()` traduce un fallo (etapa, tipo, código HTTP y código de error de Groq) a un `UserMessage` en castellano: qué ha pasado (`problem`) y qué hacer (`action`). Las etapas son la clasificación, la extracción, la consulta (`STAGE_QUESTION`) y el campo adicional (`STAGE_ADDITIONAL_FIELD`), y cada mensaje dice cómo repetir en la suya: «Procesar documento», volver a enviar la pregunta o «Extraer campo de la imagen». Cubre el 400 `json_validate_failed`, otros 400, 401, 403, 404, 413, 429, 5xx, los fallos de conexión y las respuestas inutilizables, y los motivos que se detectan sin Groq (`KIND_*`): imagen no válida, configuración ausente, documento sin procesar, pregunta vacía, nombre de campo vacío y campo no encontrado. Lo demás recibe un mensaje genérico. También tiene los avisos de un fallo del OCR. |
+| `src/procesamiento_documental/demo_errores.py` | Modo demostración de fallos (ver «Demostración de fallos»). `SCENARIOS` es el catálogo de escenarios: nombre para la URL, etapa que falla y descripción. `demo_mode()` lee `DEMO_ERRORES` y el parámetro `fallo` de la URL; `SimulatedClient` sustituye a `ModelClient` sin red, devuelve la factura de ejemplo `EXAMPLE_BILL` y solo falla en la etapa del escenario. |
+| `src/procesamiento_documental/integraciones.py` | Las funciones que usa la app: `procesar_documento()` traduce el resultado de la tubería, `responder_pregunta()` responde sobre el JSON del modelo o, si lo hay, sobre el validado, `responder_preguntas()` resuelve un lote de preguntas independientes en una sola llamada, y `extraer_campo_adicional()` busca en la imagen un campo pedido bajo demanda. También propone y valida perfiles y extrae y valida datos con OCR para cualquier perfil. |
 
 ### Pruebas
+
+Con el entorno virtual activado. Con el Python del sistema, sin `pip install -e ".[dev]"`, las pruebas fallan antes de empezar con `ModuleNotFoundError: No module named 'procesamiento_documental'`.
 
 ```bash
 python -m pytest     # pruebas unitarias, sin red ni cuota de Groq
@@ -250,7 +267,7 @@ Procesa 12 facturas y 12 informes de alta (muestra fija, semilla 42); `--per-typ
 - `prueba_modelo_<AAAAMMDD-HHMM>.csv`: tipo predicho, validez del JSON, latencia de cada llamada, tokens, intentos (incluidas las llamadas que piden corregir el formato), campos ausentes y el texto en bruto de la extracción.
 - `metricas_<AAAAMMDD-HHMMSS-ffffff>.csv`: clasificación, validez del JSON, conteos de campos frente a la referencia, errores y tiempo total. No guarda los valores de referencia ni los extraídos.
 
-Al terminar imprime el resumen de las métricas y el de la prueba: acierto en clasificación, JSON válidos, latencia, errores por etapa, coste estimado y si se cumplen los objetivos de calidad. Los precios, en USD por millón de tokens, son opcionales y van juntos: dependen del modelo y Groq los cambia. Sin ellos no se calcula el coste.
+Al terminar imprime el resumen de las métricas y el de la prueba: acierto en clasificación, JSON válidos, latencia, errores por etapa, coste estimado y si se cumplen los objetivos de calidad. Los precios, en USD por millón de tokens, son opcionales y van juntos: dependen del modelo y Groq los cambia. Sin ellos no se calcula el coste, y si los otros tres objetivos se cumplen, el resultado es «sin comprobar: falta el coste» en lugar de «cumplidos».
 
 Gasta cuota de Groq y envía imágenes: son 48 llamadas con la muestra por defecto. En el nivel `on_demand` el límite es de 200 000 tokens al día; si se agota a mitad de la ejecución, los documentos restantes quedan como errores con un 429, y hay que descontarlos al leer el resumen.
 
@@ -260,13 +277,14 @@ La comparación es `compare_extraction()` de `metricas.py`: compara los campos n
 
 `src/app.py` solo contiene presentación: la conversión entre el JSON y las tablas, la validación y las llamadas a Groq viven en `procesamiento_documental`.
 
-- **Documentos:** se elige una imagen del dataset médico o se sube una imagen JPEG/PNG o un PDF. Los ficheros subidos no se guardan en disco. El PDF se renderiza y muestra página a página.
+- **Documentos:** se elige una imagen del dataset médico, por tipo, o se suben imágenes JPEG/PNG o un PDF propios. Los ficheros subidos no se guardan en disco. El PDF se renderiza y muestra página a página. Si el contenido de un fichero JPEG no es válido, la app lo dice y no deja procesarlo.
 - **Perfiles:** para una carga propia se puede seleccionar un perfil existente, editar sus campos y guardarlo, o pedir al OCR que proponga un perfil nuevo. La propuesta se puede corregir, ampliar o reducir antes de guardarla. Los perfiles se guardan localmente en `data/profiles/`.
 - **Idiomas OCR:** esta configuración de RapidOCR se basa en el modelo incluido por defecto, orientado principalmente a chino e inglés. La extracción semántica es genérica, pero todavía no hay selector ni garantía de OCR para todos los alfabetos e idiomas; conviene comprobar la calidad con documentos reales antes de usar otros idiomas.
-- **Pestaña «Documento»:** el dataset médico conserva sus tablas específicas. Los documentos subidos se extraen con el perfil seleccionado y se editan como JSON, validado contra el esquema generado desde ese perfil. El OCR conserva las cajas por página y las referencias citadas por la extracción.
-- **Edición y validación humana:** en el flujo médico se editan las tablas existentes; para perfiles genéricos se edita el JSON. En ambos casos se valida antes de marcar como revisado. Editar no llama a Groq.
-- **Exportación:** el flujo médico descarga JSON, CSV y Excel. Los perfiles genéricos descargan JSON y CSV con rutas a los campos, siempre que los datos cumplan el perfil.
-- **Pestaña «Consulta al documento»:** permite preguntar sobre perfiles médicos o personalizados. «Marcar como validado» hace que el chat use el último JSON validado; si todavía no hay uno, usa el extraído. Las respuestas citan rutas y se redactan a partir de sus valores en Python. Cuando hay referencias OCR, se resaltan las cajas en la página correspondiente; si una evidencia no se puede localizar, se indica en lugar de inventar una posición.
+- **Perfiles genéricos:** los documentos subidos se extraen con el perfil seleccionado, se editan como JSON validado contra el esquema generado desde ese perfil y se exportan a JSON y CSV con rutas a los campos. El OCR conserva las cajas por página y las referencias citadas por la extracción; la consulta resalta las cajas en la página correspondiente y, si una evidencia no se puede localizar, lo indica en lugar de inventar una posición. Lo que sigue describe el flujo médico del dataset.
+- **Pestaña «Documento»:** muestra la imagen y, tras pulsar «Procesar documento», el tipo predicho, si el JSON cumple el esquema (con los errores si no), los campos ausentes, las tablas editables del tipo de documento, el JSON editado, la latencia y los tokens de cada llamada y el JSON en bruto que devolvió el modelo, que no cambia al editar. Las tablas son `campos`, `procedimientos` y, en los informes de alta, `medicamentos`. Si el procesado falla, la app no muestra el texto técnico de Groq: un aviso en castellano explica qué ha pasado, nombrando la etapa (identificar el tipo o extraer los datos), y qué hacer, por ejemplo reintentar, esperar a que se libere la cuota o revisar `GROQ_API_KEY` o `GROQ_MODEL`. El texto original queda plegado en «Detalle técnico del error». Una imagen no válida o un fallo inesperado se muestran igual, sin trazas de Python.
+- **Edición y validación humana:** en `campos` se corrige la columna `valor`; la columna `campo` no se edita. En `procedimientos` y `medicamentos` se pueden además añadir y borrar filas. Tras cada cambio la app reconstruye el JSON con `tables_to_entities()` y lo valida contra el esquema de su tipo: los errores, con la ruta del campo, y los campos ausentes aparecen sobre las tablas. Una celda vacía es `null`, una tabla de lista sin filas es `null` y un número escrito como texto se guarda como número; los códigos (`cpt`, `npi`) son texto y conservan los ceros a la izquierda. El botón «Marcar como validado» solo está activo si el JSON editado es válido, y cualquier edición posterior lo deja otra vez como no validado. Editar no llama a Groq.
+- **Exportación:** bajo las tablas, tres botones descargan el resultado como `<imagen>_entidades.json`, `.csv` y `.xlsx`, donde `<imagen>` es el nombre del documento sin la extensión. Solo están activos si el JSON editado es válido. Se exporta lo que la persona ha editado, esté o no validado, no la respuesta original del modelo. El JSON lleva `source_file`, `document_type`, `validated_by_human` y `entities`. El CSV tiene las columnas `campo` y `valor`, con una fila por valor y rutas como `patient.name` o `procedures[0].cpt`; va en UTF-8 con BOM y un `null` es una celda vacía. El Excel tiene una hoja por tabla. Los códigos conservan los ceros a la izquierda en los tres; al abrir el CSV en una hoja de cálculo hay que importar la columna `valor` como texto para no perderlos.
+- **Pestaña «Consulta al documento»:** permite conversar sobre el JSON del documento y pedir campos adicionales visibles en la imagen. «Marcar como validado» funciona como un guardado para el chat: responde con el último JSON validado y, mientras no se haya validado ninguno, con el que extrajo el modelo. Editar después de validar no cambia lo que usa el chat hasta que se valida otra vez. Una línea sobre el chat dice qué versión está usando y si hay cambios sin validar. El chat localiza el dato en el JSON y responde con su valor; si la pregunta es ambigua o el dato falta, pide una aclaración. Cuando una respuesta se apoya en un dato corregido, lo dice, y debajo aparece el campo y el valor que había extraído el modelo. Si la consulta o el campo adicional fallan, la app los muestra igual que un fallo del procesado: un aviso en castellano con qué ha pasado y qué hacer, y el texto original plegado en «Detalle técnico del error». Si el OCR falla, un aviso en la pestaña «Documento» explica que el chat no podrá señalar los datos en la imagen; el documento se puede revisar, exportar y consultar igualmente.
 - **Pestaña «Reporte de métricas»:** resume los 1000 documentos del dataset, cuántos se han procesado en la sesión, el acierto de clasificación frente al tipo del dataset y los tiempos. Un documento cuya clasificación falló aparece como «Error» y no cuenta en el acierto. Al final, la sección «Última evaluación» muestra el `metricas_*.csv` más reciente de `output/` (por la fecha de su nombre): su fecha y nombre, el acierto de clasificación, los campos correctos, los documentos completos, los JSON inválidos, los fallos de API y por tipo, el tiempo medio y la tabla por documento. No llama a Groq; si no hay ningún reporte, indica el comando para generarlo.
 
 Si faltan `GROQ_API_KEY` o `GROQ_MODEL`, la app indica qué variable configurar y desactiva el procesamiento; se puede seguir navegando por los documentos. Los resultados, las correcciones y las conversaciones se conservan solo en la sesión activa de Streamlit: volver a un documento ya procesado muestra su resultado, con lo que se haya corregido y su marca de validación, sin llamar a Groq. Volver a procesar un documento descarta sus correcciones. La app guarda la revisión de cada documento en `st.session_state["document_reviews"]`, con el JSON corregido (`entities`), la marca (`validated`) y la copia del JSON de la última validación (`validated_entities`), que es la que usa la consulta.
@@ -285,6 +303,8 @@ La interfaz usa estas funciones de `src/procesamiento_documental/integraciones.p
 | `responder_pregunta(pregunta, resultado, historial, entidades_validadas)` | Pregunta, resultado procesado, historial de la conversación y, si lo hay, el JSON validado por una persona | `ResultadoPregunta` | Traduce la pregunta a rutas JSON, las resuelve en Python y responde con los valores encontrados y sus evidencias. Con `entidades_validadas` responde con ese JSON en lugar del que extrajo el modelo. |
 | `extraer_campo_adicional(imagen, nombre_campo, resultado)` | Bytes de la imagen, nombre del campo y resultado procesado | Objeto con el campo y su valor | Busca un dato visible en la imagen y lo conserva separado del esquema original. |
 
+Las dos últimas, y `procesar_documento()` con una imagen no válida, lanzan `ErrorProcesamiento`. Su texto es el detalle técnico; `kind`, `status_code` y `error_code` son los del `ModelError` que lo causa (`ErrorProcesamiento.from_model_error()`) o un motivo `KIND_*` de `mensajes.py`, y `message` es el `UserMessage` que muestra la app.
+
 `ResultadoProcesamiento` tiene estos campos:
 
 | Campo | Contenido |
@@ -298,10 +318,48 @@ La interfaz usa estas funciones de `src/procesamiento_documental/integraciones.p
 | `error_message` | El `UserMessage` de `model_error_message()` que la app muestra en lugar del error técnico, o `None` |
 | `additional_fields` | Campos pedidos bajo demanda en la consulta, separados de `entities` |
 
-`responder_pregunta()` envía el prompt, el JSON, el historial reciente y la pregunta, no la imagen. Groq devuelve una intención y rutas candidatas, no una respuesta factual; Python comprueba las rutas, obtiene sus valores y redacta la respuesta. Si recibe el JSON validado, calcula con `entity_changes()` los cambios entre los dos, que no viajan a Groq. Para perfiles genéricos, la extracción devuelve IDs OCR asociados a cada ruta y la interfaz resalta los bloques en su página. En el flujo médico anterior, la interfaz intenta localizar el valor por coincidencia de texto OCR. Una coincidencia inexistente se muestra como no localizada, nunca como una caja estimada.
+La app crea el cliente una sola vez con `ModelClient.from_env()` y se lo pasa a `procesar_documento()`. `responder_pregunta()` envía el prompt base, el JSON del documento, el historial reciente y la pregunta (no la imagen). Groq devuelve una intención y las rutas JSON candidatas, no una respuesta factual. Python comprueba que las rutas existan, obtiene sus valores y redacta la respuesta con esos valores; así, el modelo no puede cambiar el dato al parafrasearlo. Si falta un valor o la pregunta es ambigua, el chat pide una aclaración y puede sugerir rutas como `hospital.name`. Las preguntas ajenas al documento se rechazan. Este flujo solo recupera valores explícitos del JSON: no calcula ni deduce datos. Si recibe el JSON validado, envía ese JSON en lugar del que extrajo el modelo y calcula con `entity_changes()` los cambios entre los dos, que no viajan a Groq. Cada evidencia sobre `entities` vuelve con una clave `changes` si la afecta algún cambio: uno en su mismo campo, en uno que lo contiene (`procedures` para `procedures.0.desc`) o en uno contenido en él. La respuesta dice entonces que una persona corrigió el campo y qué valor había extraído el modelo, sin depender de que Groq lo mencione. La app ejecuta RapidOCR localmente al procesar el documento y conserva las líneas con sus cajas en la sesión; al mostrar una respuesta, asocia los valores de sus evidencias con el texto OCR y dibuja las cajas encontradas. En campos corregidos intenta localizar primero el valor original del modelo, que es el que aparece en la imagen. Una coincidencia dudosa o inexistente se muestra como no localizada, nunca como una caja estimada. `extraer_campo_adicional()` sí envía la imagen para localizar el campo solicitado; si no está visible, muestra un error. La app les pasa su mismo cliente en `model_client`; sin él, lo crean desde el entorno. Para perfiles genéricos, la extracción devuelve IDs OCR asociados a cada ruta y la interfaz resalta los bloques en su página.
 
 Lanza la aplicación desde la raíz del repositorio:
 
 ```bash
 .\.venv\Scripts\python.exe -m streamlit run src/app.py
 ```
+
+#### Demostración de fallos
+
+En un uso normal casi nunca se ve cómo responde la app cuando algo falla. Para enseñarlo en una presentación, lánzala en modo demostración:
+
+```powershell
+$env:DEMO_ERRORES = "1"
+.\.venv\Scripts\python.exe -m streamlit run src/app.py
+```
+
+Con `DEMO_ERRORES=1`, cada URL con `?fallo=<escenario>` simula ese fallo. La app usa un cliente simulado (`SimulatedClient`) que no llama a Groq ni gasta cuota: clasifica cualquier imagen como factura, devuelve una factura de ejemplo y solo falla en la etapa del escenario. Por eso, en los escenarios del chat y del campo adicional, el documento se procesa bien y el fallo llega después. Funciona sin `GROQ_API_KEY` y sin conexión. La única marca en la interfaz es una línea bajo el título, «Modo demostración: fallo simulado…», y no se añade ningún botón.
+
+La URL sin `?fallo=` es la app normal, con Groq. Así, durante la presentación, una pestaña del navegador puede enseñar el funcionamiento real y otras, cada una con su escenario, los fallos. Cada pestaña tiene su propia sesión. Un nombre que no existe se indica en esa misma línea, junto con la lista de escenarios, y la app funciona con normalidad. Sin `DEMO_ERRORES`, el parámetro se ignora.
+
+| Escenario | Qué simula | Cómo verlo | URL |
+|---|---|---|---|
+| `sin-clave` | La app arranca sin `GROQ_API_KEY`. | Abrir la app | `http://localhost:8501/?fallo=sin-clave` |
+| `clave-invalida` | Groq no acepta la clave de acceso (401). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=clave-invalida` |
+| `modelo-inexistente` | `GROQ_MODEL` nombra un modelo que no existe (404). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=modelo-inexistente` |
+| `cuota` | Se ha agotado el límite de uso de Groq (429). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=cuota` |
+| `sin-conexion` | No hay conexión a internet. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=sin-conexion` |
+| `groq-caido` | Groq tiene un problema temporal (503). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=groq-caido` |
+| `imagen-grande` | La imagen es demasiado grande para Groq (413). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=imagen-grande` |
+| `no-reconocido` | El modelo no reconoce el documento como factura ni como informe de alta. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=no-reconocido` |
+| `json-invalido` | La extracción sigue sin ser JSON válido tras los 3 intentos (400). | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=json-invalido` |
+| `error-inesperado` | Un fallo del propio código al extraer los datos. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=error-inesperado` |
+| `ocr` | El OCR local no puede leer la imagen. | Pulsar «Procesar documento» | `http://localhost:8501/?fallo=ocr` |
+| `consulta-cuota` | Se agota el límite de uso de Groq al preguntar en el chat (429). | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-cuota` |
+| `consulta-sin-conexion` | Se pierde la conexión al preguntar en el chat. | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-sin-conexion` |
+| `consulta-modelo-inexistente` | El modelo deja de estar disponible al preguntar en el chat (404). | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-modelo-inexistente` |
+| `consulta-groq-caido` | Groq tiene un problema temporal al preguntar en el chat (503). | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-groq-caido` |
+| `consulta-respuesta-invalida` | El modelo responde al chat con un texto que no es JSON. | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-respuesta-invalida` |
+| `consulta-error-inesperado` | Un fallo del propio código al responder en el chat. | Procesar el documento y preguntar en el chat | `http://localhost:8501/?fallo=consulta-error-inesperado` |
+| `campo-cuota` | Se agota el límite de uso de Groq al pedir un campo adicional (429). | Procesar el documento y pulsar «Extraer campo de la imagen» | `http://localhost:8501/?fallo=campo-cuota` |
+| `campo-groq-caido` | Groq tiene un problema temporal al pedir un campo adicional (503). | Procesar el documento y pulsar «Extraer campo de la imagen» | `http://localhost:8501/?fallo=campo-groq-caido` |
+| `campo-no-encontrado` | El modelo no encuentra en la imagen el campo pedido. | Procesar el documento y pulsar «Extraer campo de la imagen» | `http://localhost:8501/?fallo=campo-no-encontrado` |
+
+Un fichero que no es JPEG no necesita simulación: basta con subir un fichero cualquiera con extensión `.jpg`.

@@ -15,7 +15,8 @@ escribe dos CSV en `output/`:
 
 Al terminar imprime el resumen de las métricas, el de la prueba y si se cumplen
 los objetivos. Los precios de Groq, en USD por millón de tokens, son opcionales:
-sin ellos no se calcula el coste.
+sin ellos no se calcula el coste, y los objetivos quedan sin comprobar si los
+demás se cumplen.
 """
 
 import argparse
@@ -57,6 +58,7 @@ STAGE_SCRIPT = "script"
 MIN_CLASSIFICATION_ACCURACY = 0.95
 MIN_VALID_JSON_RATE = 0.90
 MAX_P95_LATENCY_S = 10.0
+MAX_DATASET_COST_USD = 10.0
 
 COLUMNS = [
     "filename",
@@ -324,6 +326,7 @@ def _print_model_test_summary(
         print("Latencia por imagen: sin imágenes con las dos llamadas correctas")
     stages = ", ".join(f"{stage}: {count}" for stage, count in sorted(errors.items()))
     print(f"Errores por etapa: {stages or 'ninguno'}")
+    dataset_cost = None
     if input_price is None or output_price is None:
         print("Coste estimado: sin calcular (pasa --precio-entrada y --precio-salida)")
     else:
@@ -332,18 +335,30 @@ def _print_model_test_summary(
             sum(row["input_tokens"] for row in rows) * input_price
             + sum(row["output_tokens"] for row in rows) * output_price
         ) / 1_000_000
+        dataset_cost = cost / total * DATASET_SIZE
         print(
             f"Coste estimado: {cost:.4f} USD la muestra, "
-            f"{cost / total * DATASET_SIZE:.2f} USD las {DATASET_SIZE} imágenes"
+            f"{dataset_cost:.2f} USD las {DATASET_SIZE} imágenes"
         )
 
-    targets_met = (
+    quality_met = (
         accuracy >= MIN_CLASSIFICATION_ACCURACY
         and valid_rate >= MIN_VALID_JSON_RATE
         and p95 is not None
         and p95 <= MAX_P95_LATENCY_S
     )
-    print(f"Objetivos de calidad: {'CUMPLIDOS' if targets_met else 'NO CUMPLIDOS'}")
+    print(f"Objetivos de calidad: {_targets_verdict(quality_met, dataset_cost)}")
+
+
+def _targets_verdict(quality_met: bool, dataset_cost: float | None) -> str:
+    """Veredicto de los cuatro objetivos; sin coste no pueden darse por cumplidos."""
+    if not quality_met:
+        return "NO CUMPLIDOS"
+    if dataset_cost is None:
+        return "SIN COMPROBAR: falta el coste"
+    if dataset_cost > MAX_DATASET_COST_USD:
+        return "NO CUMPLIDOS"
+    return "CUMPLIDOS"
 
 
 def _percentile_95(sorted_values: list[float]) -> float | None:
