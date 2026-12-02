@@ -67,6 +67,7 @@ flowchart LR
     subgraph SRC["src/procesamiento_documental/"]
         subgraph APOYO["Apoyo a la interfaz"]
             TAB["tablas.py<br/>JSON ↔ tablas"]
+            TPF["tablas_perfil.py<br/>JSON de perfil ↔ tablas"]
             EXP["exportacion.py<br/>JSON, CSV, Excel"]
             OCR["localizacion.py<br/>OCR + cajas"]
             PRF["perfiles.py<br/>perfiles → JSON Schema"]
@@ -143,6 +144,7 @@ detalle de cada uno está en la tabla siguiente.
 | **Demostración de fallos** (`demo_errores.py`) | Solo con `DEMO_ERRORES=1` y `?fallo=<escenario>` en la URL. Sustituye el cliente de Groq por uno simulado que no usa la red, devuelve una factura de ejemplo y falla en la etapa del escenario (arranque, clasificación, extracción, OCR, consulta o campo adicional). Sin la variable, la app no lo usa. | Variable de entorno y parámetro de la URL. | `SimulatedClient` y la línea que avisa del modo demostración. |
 | **Revisión** (`revision.py`) | Calcula qué campos cambió la persona respecto a lo que extrajo el modelo, para que el chat lo diga. Los cambios no se envían a Groq. | JSON del modelo y JSON validado. | Lista de `EntityChange`. |
 | **Tablas** (`tablas.py`) | Convierte el JSON en las tablas que se editan en la app y las tablas editadas de vuelta a JSON, validándolo contra el esquema. | Tipo documental y JSON o tablas. | `DataFrame` por sección o JSON y su validación. |
+| **Tablas de perfil** (`tablas_perfil.py`) | Lo mismo para un perfil genérico, que no tiene campos fijos: lee el perfil y reparte los campos sueltos en la tabla `campos` y cada lista en una tabla `lista:<ruta>`, con una columna por campo. Al volver a JSON da a cada celda el tipo de su campo y valida contra el esquema del perfil. | Perfil y JSON o tablas. | `DataFrame` por sección o JSON y su validación. |
 | **Exportación** (`exportacion.py`) | Genera en memoria los ficheros de descarga del resultado corregido. | Nombre del documento, tipo, entidades editadas y marca de validación. | Bytes de `.json`, `.csv` y `.xlsx`. |
 | **Ingesta** (`ingesta.py`) | Lee el dataset, valida JPEG/PNG/PDF y renderiza los PDF como imágenes de página. | Rutas del dataset o bytes subidos. | Lista de `Document` o imágenes de página. |
 | **Métricas** (`metricas.py`) | Compara la extracción con la verdad limpia campo a campo, resume los reportes y localiza el último de `output/`. | JSON de referencia y predicho, CSV de `output/`. | `ExtractionMetrics`, `MetricsSummary`, `MetricsReport`. |
@@ -191,8 +193,8 @@ detalle de cada uno está en la tabla siguiente.
 
 ### 2. Corregir, validar y exportar ([`edicion-exportacion`](specs/edicion-exportacion.md))
 
-1. La persona edita las tablas médicas o el JSON genérico. Ambos se validan
-   contra el esquema correspondiente.
+1. La persona edita las tablas, las médicas o las del perfil genérico. Ambas
+   se validan contra el esquema correspondiente.
 2. «Marcar como validado» solo se activa si el JSON editado cumple el
    esquema. Al pulsarlo, la app guarda una copia en la sesión
    (`validated_entities`) como «último JSON validado», junto al original del

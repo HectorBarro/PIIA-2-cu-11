@@ -1079,6 +1079,9 @@ def test_generic_profile_additional_field_is_extracted_from_ocr_validated_and_ex
         _button(app, "Procesar documento").click().run()
         assert not app.exception
         key = next(key for key in app.session_state["document_results"])
+        # La revisión es una tabla editable, no un cuadro de texto con el JSON.
+        assert not any(area.label == "JSON editable" for area in app.text_area)
+        assert list(app.session_state["document_reviews"][key]["tables"]) == ["campos"]
 
         # El campo se busca en el OCR del documento y entra en la revisión.
         next(

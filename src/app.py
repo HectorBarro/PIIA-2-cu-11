@@ -73,7 +73,11 @@ from procesamiento_documental.tablas import (
     entities_to_tables,
     validate_tables,
 )
-from procesamiento_documental.validacion import validate_extraction
+from procesamiento_documental.tablas_perfil import (
+    profile_to_tables,
+    table_title,
+    validate_profile_tables,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "output"
@@ -372,39 +376,47 @@ def _show_review(document_key: str, document_name: str, result: dict) -> None:
 
 
 def _show_profile_review(document_key: str, document_name: str, result: dict) -> None:
-    """Edición JSON genérica para un perfil sin tablas específicas del dominio."""
+    """Tablas editables de un perfil genérico, su validación y la exportación."""
     profile = ProfileStore().get(result["profile_id"])
     review = _review(document_key, result)
-    editor_key = f"profile-json:{review['id']}"
-    edited_json = st.text_area(
-        "JSON editable",
-        json.dumps(review["entities"], ensure_ascii=False, indent=2),
-        key=editor_key,
-        height=320,
-        on_change=_set_validated,
-        args=(document_key, False),
-    )
-    try:
-        edited_entities = json.loads(edited_json)
-    except json.JSONDecodeError as error:
-        validation = None
-        st.warning(f"El JSON no es válido: {error}")
-    else:
-        if not isinstance(edited_entities, dict):
-            validation = None
-            st.warning("El resultado debe ser un objeto JSON.")
+    editor_key = f"profile-tables:{review['id']}"
+    tables = review.get("tables")
+    if not tables or not any(
+        f"{editor_key}:{name}" in st.session_state for name in tables
+    ):
+        # Los editores son nuevos: es la primera vez que se muestran, o Streamlit
+        # ha descartado sus ediciones porque se ha estado viendo otro documento.
+        # Parten del JSON ya corregido, para no perder lo editado.
+        review["tables"] = profile_to_tables(profile, review["entities"])
+
+    validation_area = st.container()
+    edited = {}
+    for name, table in review["tables"].items():
+        is_fields_table = name == TABLE_FIELDS
+        if not is_fields_table or len(table):
+            st.markdown(f"##### {table_title(name)}")
+        edited[name] = st.data_editor(
+            table,
+            key=f"{editor_key}:{name}",
+            hide_index=True,
+            width="stretch",
+            num_rows="fixed" if is_fields_table else "dynamic",
+            disabled=["campo"] if is_fields_table else False,
+            on_change=_set_validated,
+            args=(document_key, False),
+        )
+    validation = validate_profile_tables(profile, edited)
+    review["entities"] = validation.data
+    with validation_area:
+        if validation.is_valid:
+            st.success("El JSON cumple el perfil.")
         else:
-            review["entities"] = edited_entities
-            validation = validate_extraction(
-                profile.id, json.dumps(edited_entities, ensure_ascii=False)
+            st.warning(
+                "El JSON no cumple el perfil:\n"
+                + "\n".join(f"- {error}" for error in validation.errors)
             )
-            if validation.is_valid:
-                st.success("El JSON cumple el perfil.")
-            else:
-                st.warning(
-                    "El JSON no cumple el perfil:\n"
-                    + "\n".join(f"- {error}" for error in validation.errors)
-                )
+        missing_fields = ", ".join(f"`{field}`" for field in validation.missing_fields)
+        st.markdown(f"**Campos ausentes:** {missing_fields or 'ninguno'}")
 
     additional_errors = _show_additional_fields_editor(
         document_key, review, editor_key, result
