@@ -309,13 +309,19 @@ def _export_buttons(app):
     return [buttons[label] for label in labels]
 
 
-def test_valid_result_can_be_exported_in_three_formats(app):
+def test_export_is_only_enabled_once_the_result_is_validated(app):
     document = load_dataset()[0]
     app.session_state["document_results"] = {
         str(document.image_path.resolve()): _processed(document, document.ground_truth)
     }
 
     app.run()
+
+    assert not app.exception
+    assert all(button.disabled for button in _export_buttons(app))
+    assert any("para poder exportarlo" in item.value for item in app.caption)
+
+    _button(app, "Marcar como validado").click().run()
 
     assert not app.exception
     assert not any(button.disabled for button in _export_buttons(app))
@@ -337,11 +343,21 @@ def test_invalid_result_cannot_be_exported(app):
     assert all(button.disabled for button in _export_buttons(app))
 
 
-def test_export_uses_the_edited_json_and_its_review_mark(app, monkeypatch):
+def test_export_uses_only_the_last_validated_version(app, monkeypatch):
     exported = []
 
-    def to_json_bytes(source_file, document_type, entities, validated_by_human):
-        exported.append((source_file, document_type, entities, validated_by_human))
+    def to_json_bytes(
+        source_file, document_type, entities, validated_by_human, additional_fields
+    ):
+        exported.append(
+            (
+                source_file,
+                document_type,
+                entities,
+                validated_by_human,
+                additional_fields,
+            )
+        )
         return b"{}"
 
     monkeypatch.setattr(
@@ -357,18 +373,19 @@ def test_export_uses_the_edited_json_and_its_review_mark(app, monkeypatch):
         key: _processed(document, document.ground_truth)
     }
     app.session_state["document_reviews"] = {
-        key: {"id": 1, "entities": edited, "validated": False}
+        key: {
+            "id": 1,
+            "entities": edited,
+            "additional_fields": {"nombre del hospital": "Lilavati"},
+            "validated": False,
+        }
     }
 
     app.run()
 
+    # Sin ninguna validación no se genera ningún fichero.
     assert not app.exception
-    assert exported[-1] == (
-        document.image_path.name,
-        document.document_type,
-        edited,
-        False,
-    )
+    assert exported == []
 
     _button(app, "Marcar como validado").click().run()
 
@@ -378,7 +395,45 @@ def test_export_uses_the_edited_json_and_its_review_mark(app, monkeypatch):
         document.document_type,
         edited,
         True,
+        {"nombre del hospital": "Lilavati"},
     )
+
+
+def test_export_ignores_edits_made_after_the_last_validation(app, monkeypatch):
+    exported = []
+
+    def to_json_bytes(source_file, document_type, entities, validated, additional):
+        exported.append((entities, validated, additional))
+        return b"{}"
+
+    monkeypatch.setattr(
+        "procesamiento_documental.exportacion.to_json_bytes", to_json_bytes
+    )
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    later_edit = {
+        **document.ground_truth,
+        "patient": {**document.ground_truth["patient"], "mrn": "MRN-SIN-VALIDAR"},
+    }
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_reviews"] = {
+        key: {
+            "id": 1,
+            "entities": later_edit,
+            "additional_fields": {"sala": "9"},
+            "validated": False,
+            "validated_entities": document.ground_truth,
+            "validated_additional_fields": {"sala": "4"},
+        }
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert exported[-1] == (document.ground_truth, True, {"sala": "4"})
+    assert any("cambios posteriores sin validar" in item.value for item in app.caption)
 
 
 @pytest.fixture
@@ -921,3 +976,131 @@ def test_failure_drawing_ocr_boxes_keeps_the_answer(app, monkeypatch):
     assert OCR_DRAW_ERROR_NOTE in captions
     assert not any("cannot identify" in caption for caption in captions)
     assert any("cannot identify" in item.value for item in app.code)
+
+
+def test_review_shows_additional_fields_as_an_editable_table(app):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    processed = _processed(document, document.ground_truth)
+    processed["additional_fields"] = {"nombre del hospital": "Lilavati"}
+    app.session_state["document_results"] = {key: processed}
+
+    app.run()
+
+    assert not app.exception
+    headers = [markdown.value for markdown in app.markdown]
+    assert "##### Campos adicionales" in headers
+    tables = [
+        element.value
+        for element in app.dataframe
+        if list(element.value.columns) == ["Campo", "Valor"]
+    ]
+    # La tabla editable de «Documento» y la de solo lectura del chat.
+    assert len(tables) == 2
+    for table in tables:
+        assert table.to_dict("records") == [
+            {"Campo": "nombre del hospital", "Valor": "Lilavati"}
+        ]
+
+
+def test_generic_profile_additional_field_is_extracted_from_ocr_validated_and_exported(
+    app, monkeypatch, tmp_path
+):
+    profile_store_init = ProfileStore.__init__
+    monkeypatch.setattr(
+        ProfileStore,
+        "__init__",
+        lambda self, directory=None: profile_store_init(self, tmp_path),
+    )
+    ProfileStore().save(
+        DocumentProfile(
+            id="account-document",
+            name="Documento de cuenta",
+            description="",
+            fields=(ProfileField(path="account.owner", required=True),),
+        )
+    )
+    additional_calls = []
+
+    class ProfileClient:
+        def extract_with_profile(self, _profile, _blocks):
+            return ModelResponse(
+                '{"data":{"account":{"owner":"Alex"}},'
+                '"evidence":{"account.owner":["p1-b1"]}}',
+                0.2,
+                20,
+                4,
+                1,
+            )
+
+        def extract_additional_field_from_ocr(self, profile_name, blocks, field_name):
+            additional_calls.append((profile_name, blocks, field_name))
+            return ModelResponse('{"found":true,"value":"ES12 3456"}', 0.1, 10, 2, 1)
+
+    profile_client = ProfileClient()
+    monkeypatch.setattr(
+        "procesamiento_documental.cliente.ModelClient.from_env",
+        classmethod(lambda _cls: profile_client),
+    )
+    block = {
+        "block_id": "p1-b1",
+        "page": 1,
+        "text": "Account holder Alex IBAN ES12 3456",
+        "box": (1, 2, 20, 10),
+        "confidence": 0.9,
+    }
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.recognize_pages", lambda _pages: [block]
+    )
+    exported = []
+
+    def to_json_bytes(*args):
+        exported.append(args)
+        return b"{}"
+
+    monkeypatch.setattr(
+        "procesamiento_documental.exportacion.to_json_bytes", to_json_bytes
+    )
+    output = io.BytesIO()
+    Image.new("RGB", (20, 20), color="white").save(output, format="PDF")
+    st.cache_resource.clear()
+
+    try:
+        app.run()
+        app.radio[0].set_value("Subir documentos").run()
+        app.file_uploader[0].set_value(
+            ("account.pdf", output.getvalue(), "application/pdf")
+        ).run()
+        next(
+            selector
+            for selector in app.selectbox
+            if selector.label == "Perfil documental"
+        ).set_value("account-document").run()
+        _button(app, "Procesar documento").click().run()
+        assert not app.exception
+        key = next(key for key in app.session_state["document_results"])
+
+        # El campo se busca en el OCR del documento y entra en la revisión.
+        next(
+            field
+            for field in app.text_input
+            if field.label == "Solicitar un campo adicional"
+        ).set_value("IBAN")
+        _button(app, "Extraer campo de la imagen").click().run()
+
+        assert not app.exception
+        assert additional_calls == [("Documento de cuenta", [block], "IBAN")]
+        review = app.session_state["document_reviews"][key]
+        assert review["additional_fields"] == {"IBAN": "ES12 3456"}
+        assert not review["validated"]
+
+        # Al validar, la copia validada y la exportación incluyen el campo.
+        _button(app, "Marcar como validado").click().run()
+
+        assert not app.exception
+        review = app.session_state["document_reviews"][key]
+        assert review["validated"]
+        assert review["validated_additional_fields"] == {"IBAN": "ES12 3456"}
+        assert exported[-1][3:] == (True, {"IBAN": "ES12 3456"})
+    finally:
+        st.cache_resource.clear()

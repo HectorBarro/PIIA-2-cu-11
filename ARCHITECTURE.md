@@ -199,8 +199,10 @@ detalle de cada uno está en la tabla siguiente.
    modelo. Cualquier edición posterior quita la marca, pero la copia se
    conserva hasta la siguiente validación.
 3. Las descargas del flujo médico ofrecen JSON, CSV y Excel; los perfiles
-   genéricos, JSON y CSV. Solo se activan si los datos cumplen el perfil. El
-   JSON indica `validated_by_human`; los ficheros se generan en memoria.
+   genéricos, JSON y CSV. Solo se activan cuando una persona ha validado el
+   resultado, y exportan esa última versión validada (`validated_entities` y
+   `validated_additional_fields`), no lo editado después. El JSON indica
+   `validated_by_human`; los ficheros se generan en memoria.
 
 ### 3. Preguntar sobre el documento ([`consulta-documento`](specs/consulta-documento.md))
 

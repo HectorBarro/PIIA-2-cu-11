@@ -17,6 +17,7 @@ from procesamiento_documental.prompts import (
     build_classification_request,
     build_extraction_request,
     build_format_retry_prompt,
+    build_profile_additional_field_request,
     build_question_request,
     schema_skeleton,
 )
@@ -205,3 +206,23 @@ def test_extraction_prompt_shows_the_schema_structure(document_type):
     skeleton = json.dumps(schema_skeleton(schema), indent=2, ensure_ascii=False)
     assert system_prompt.endswith(skeleton)
     assert "no other keys" in system_prompt
+
+
+def test_profile_additional_field_request_searches_the_ocr_blocks():
+    blocks = [{"block_id": "p1-b1", "page": 1, "text": "IBAN ES12 3456"}]
+
+    messages, schema = build_profile_additional_field_request(
+        "Documento de cuenta", blocks, "IBAN"
+    )
+
+    user_prompt = messages[-1]["content"]
+    assert '"IBAN"' in user_prompt
+    assert "Documento de cuenta" in user_prompt
+    assert "ES12 3456" in user_prompt
+    assert schema["required"] == ["found", "value"]
+    assert "image_url" not in str(messages)
+
+
+def test_profile_additional_field_request_rejects_an_empty_field_name():
+    with pytest.raises(ValueError):
+        build_profile_additional_field_request("Perfil", [], "  ")

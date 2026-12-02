@@ -26,6 +26,7 @@ from procesamiento_documental.prompts import (
     build_classification_request,
     build_extraction_request,
     build_format_retry_prompt,
+    build_profile_additional_field_request,
     build_profile_extraction_request,
     build_profile_fields_request,
     build_question_request,
@@ -336,6 +337,15 @@ class ModelClient:
         """Busca en la imagen un campo adicional solicitado por el usuario."""
         messages, schema = build_additional_field_request(
             document_type, image_data_url, field_name
+        )
+        return self.complete(messages, schema)
+
+    def extract_additional_field_from_ocr(
+        self, profile_name: str, ocr_blocks: list[dict[str, object]], field_name: str
+    ) -> ModelResponse:
+        """Busca en los bloques OCR de un documento un campo adicional."""
+        messages, schema = build_profile_additional_field_request(
+            profile_name, ocr_blocks, field_name
         )
         return self.complete(messages, schema)
 

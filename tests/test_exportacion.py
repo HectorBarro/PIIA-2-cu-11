@@ -180,3 +180,44 @@ def test_excel_does_not_turn_document_text_into_formulas():
     cells = {row[0].value: row[1] for row in workbook["campos"].iter_rows()}
     assert cells["diagnosis"].value == "=1+1"
     assert cells["diagnosis"].data_type == "s"
+
+
+def test_json_incluye_los_campos_adicionales_aparte_de_entities():
+    exported = json.loads(
+        to_json_bytes(
+            SOURCE_FILE, DOCUMENT_TYPE_BILL, _bill(), True, {"habitación": "12"}
+        )
+    )
+
+    assert exported["additional_fields"] == {"habitación": "12"}
+    assert "habitación" not in exported["entities"]
+
+
+def test_json_sin_campos_adicionales_conserva_su_formato():
+    exported = json.loads(to_json_bytes(SOURCE_FILE, DOCUMENT_TYPE_BILL, _bill(), True))
+
+    assert "additional_fields" not in exported
+
+
+def test_csv_pone_los_campos_adicionales_al_final_con_su_ruta():
+    content = to_csv_bytes(_bill(), {"nombre del hospital": "Álvaro"})
+    rows = list(csv.reader(io.StringIO(content.decode("utf-8-sig"), newline="")))
+
+    assert rows[-1] == ["additional_fields.nombre del hospital", "Álvaro"]
+    assert ["patient.name", "José Núñez"] in rows
+
+
+def test_excel_añade_la_hoja_de_campos_adicionales_solo_si_los_hay():
+    with_fields = load_workbook(
+        io.BytesIO(to_excel_bytes(DOCUMENT_TYPE_BILL, _bill(), {"sala": "=A1"}))
+    )
+    without = load_workbook(io.BytesIO(to_excel_bytes(DOCUMENT_TYPE_BILL, _bill())))
+
+    sheet = with_fields["campos_adicionales"]
+    assert [[cell.value for cell in row] for row in sheet.iter_rows()] == [
+        ["campo", "valor"],
+        ["sala", "=A1"],
+    ]
+    # Un texto que empieza por `=` es un dato, no una fórmula.
+    assert sheet["B2"].data_type == "s"
+    assert "campos_adicionales" not in without.sheetnames

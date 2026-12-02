@@ -927,3 +927,124 @@ def test_configuracion_ausente_se_explica_en_castellano(monkeypatch):
 
     assert raised.value.kind == KIND_CONFIGURATION
     assert "GROQ_API_KEY" in raised.value.message.action
+
+
+def test_campo_adicional_validado_se_cita_como_corregido_en_la_respuesta():
+    client = FakeModelClient(
+        question_content=(
+            '{"status":"answered","answer":"x","evidence":['
+            '{"source":"additional_fields","field":"nombre del hospital"}]}'
+        )
+    )
+    result = {
+        "document_type": "bill",
+        "entities": {"hospital": "Lilavati"},
+        "additional_fields": {"nombre del hospital": "Alvaro"},
+    }
+
+    answer = integraciones.responder_pregunta(
+        "nombre del hospital",
+        result,
+        None,
+        result["entities"],
+        model_client=client,
+        campos_adicionales_validados={"nombre del hospital": "Álvaro Cunqueiro"},
+    )
+
+    evidence = answer["evidence"][0]
+    assert evidence["value"] == "Álvaro Cunqueiro"
+    assert evidence["changes"] == [
+        {
+            "field": "additional_fields.nombre del hospital",
+            "original": "Alvaro",
+            "validated": "Álvaro Cunqueiro",
+        }
+    ]
+    assert (
+        "Una persona corrigió `additional_fields.nombre del hospital`"
+        in (answer["answer"])
+    )
+
+
+def test_campo_adicional_guardado_no_vuelve_a_leer_la_imagen(monkeypatch):
+    client = FakeModelClient()
+    monkeypatch.setattr(integraciones, "_model_client", lambda: client)
+    result = {
+        "document_type": "bill",
+        "entities": {"hospital": "Hospital Central"},
+        "additional_fields": {},
+    }
+
+    extracted = integraciones.extraer_campo_adicional(
+        JPEG_BYTES,
+        "NOMBRE DEL HOSPITAL",
+        result,
+        campos_adicionales={"nombre del hospital": "Lilavati"},
+    )
+
+    assert extracted == {"nombre del hospital": "Lilavati"}
+    assert client.calls == []
+
+
+class OcrFieldClient(FakeModelClient):
+    def extract_additional_field_from_ocr(self, profile_name, ocr_blocks, field_name):
+        self.calls.append(
+            ("extract_additional_field_from_ocr", profile_name, ocr_blocks, field_name)
+        )
+        return ModelResponse(self.additional_field_content, 0.1, 10, 2, 1)
+
+
+PROFILE_RESULT = {
+    "document_type": "account-document",
+    "profile_id": "account-document",
+    "profile_name": "Documento de cuenta",
+    "entities": {"account": {"owner": "Alex"}},
+    "additional_fields": {},
+}
+OCR_BLOCKS = [{"block_id": "p1-b1", "page": 1, "text": "IBAN ES12 3456"}]
+
+
+def test_campo_adicional_con_perfil_se_busca_en_el_ocr():
+    client = OcrFieldClient(additional_field_content='{"found":true,"value":"ES12"}')
+
+    extracted = integraciones.extraer_campo_adicional_con_perfil(
+        OCR_BLOCKS, "IBAN", PROFILE_RESULT, model_client=client
+    )
+
+    assert extracted == {"IBAN": "ES12"}
+    assert client.calls == [
+        ("extract_additional_field_from_ocr", "Documento de cuenta", OCR_BLOCKS, "IBAN")
+    ]
+
+
+def test_campo_adicional_con_perfil_respeta_lo_ya_editado():
+    client = OcrFieldClient()
+
+    extracted = integraciones.extraer_campo_adicional_con_perfil(
+        OCR_BLOCKS,
+        "iban",
+        PROFILE_RESULT,
+        model_client=client,
+        campos_adicionales={"IBAN": "ES99 corregido"},
+    )
+
+    assert extracted == {"IBAN": "ES99 corregido"}
+    assert client.calls == []
+
+
+def test_campo_adicional_con_perfil_sin_ocr_explica_que_falta_el_texto():
+    with pytest.raises(ErrorProcesamiento, match="OCR") as error:
+        integraciones.extraer_campo_adicional_con_perfil(
+            [], "IBAN", PROFILE_RESULT, model_client=OcrFieldClient()
+        )
+
+    assert error.value.kind == KIND_NO_DOCUMENT
+
+
+def test_campo_adicional_con_perfil_no_encontrado_informa_del_campo():
+    client = OcrFieldClient(additional_field_content='{"found":false,"value":null}')
+
+    with pytest.raises(ErrorProcesamiento, match="No se encontró el campo"):
+        integraciones.extraer_campo_adicional_con_perfil(
+            OCR_BLOCKS, "BIC", PROFILE_RESULT, model_client=client
+        )

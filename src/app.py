@@ -33,6 +33,7 @@ from procesamiento_documental.integraciones import (
     ErrorProcesamiento,
     IntegracionPendienteError,
     extraer_campo_adicional,
+    extraer_campo_adicional_con_perfil,
     extraer_con_perfil,
     procesar_documento,
     proponer_perfil,
@@ -182,6 +183,9 @@ def _review(document_key: str, result: dict) -> dict:
         review = reviews[document_key] = {
             "id": review_id,
             "entities": result["entities"],
+            "additional_fields": dict(result.get("additional_fields") or {}),
+            # Sube al añadir un campo: el editor se rehace con el nuevo valor.
+            "additional_version": 0,
             "validated": False,
         }
     return review
@@ -194,6 +198,87 @@ def _set_validated(document_key: str, validated: bool) -> None:
         # La copia validada es la que usa la consulta al documento, hasta que se
         # valide otra: las ediciones posteriores no la cambian.
         review["validated_entities"] = review["entities"]
+        review["validated_additional_fields"] = dict(
+            review.get("additional_fields", {})
+        )
+
+
+def _additional_rows(fields: dict[str, str]) -> pd.DataFrame:
+    """Los campos adicionales como filas editables."""
+    return pd.DataFrame(
+        [{"Campo": name, "Valor": value} for name, value in fields.items()],
+        columns=["Campo", "Valor"],
+    )
+
+
+def _cell_text(value: object) -> str:
+    if value is None or pd.isna(value):
+        return ""
+    return str(value).strip()
+
+
+def _additional_fields_from_table(
+    table: pd.DataFrame,
+) -> tuple[dict[str, str], list[str]]:
+    """Campos adicionales de la tabla y los errores que impiden validarlos."""
+    fields: dict[str, str] = {}
+    errors: list[str] = []
+    for _, row in table.iterrows():
+        name = _cell_text(row["Campo"])
+        value = _cell_text(row["Valor"])
+        if not name and not value:
+            continue
+        if not name:
+            errors.append("Hay un valor sin nombre de campo.")
+        elif not value:
+            errors.append(f"El campo «{name}» no tiene valor.")
+        elif name.casefold() in {known.casefold() for known in fields}:
+            errors.append(f"El campo «{name}» aparece dos veces.")
+        else:
+            fields[name] = value
+    return fields, errors
+
+
+def _show_export_notice(review: dict) -> None:
+    """Dice qué versión se exporta: siempre la última que validó una persona."""
+    if review.get("validated_entities") is None:
+        st.caption("Marca el resultado como validado para poder exportarlo.")
+    elif not review["validated"]:
+        st.caption(
+            "Se exporta la última versión validada. Hay cambios posteriores "
+            "sin validar."
+        )
+
+
+def _show_additional_fields_editor(
+    document_key: str, review: dict, editor_key: str, result: dict
+) -> list[str]:
+    """Tabla editable de campos adicionales; devuelve lo que impide validarla.
+
+    La usan la revisión médica y la de perfiles genéricos. Las ediciones válidas
+    pasan a `review["additional_fields"]`; cualquier cambio deja el resultado
+    como no validado.
+    """
+    review.setdefault("additional_fields", dict(result.get("additional_fields") or {}))
+    additional_key = f"{editor_key}:additional:{review.get('additional_version', 0)}"
+    if additional_key not in st.session_state:
+        review["additional_table"] = _additional_rows(review["additional_fields"])
+    st.markdown("##### Campos adicionales")
+    additional_table = st.data_editor(
+        review["additional_table"],
+        key=additional_key,
+        hide_index=True,
+        width="stretch",
+        num_rows="dynamic",
+        on_change=_set_validated,
+        args=(document_key, False),
+    )
+    additional_fields, additional_errors = _additional_fields_from_table(
+        additional_table
+    )
+    if not additional_errors:
+        review["additional_fields"] = additional_fields
+    return additional_errors
 
 
 def _show_review(document_key: str, document_name: str, result: dict) -> None:
@@ -223,8 +308,13 @@ def _show_review(document_key: str, document_name: str, result: dict) -> None:
             args=(document_key, False),
         )
 
+    additional_errors = _show_additional_fields_editor(
+        document_key, review, editor_key, result
+    )
+
     validation = validate_tables(document_type, edited)
     review["entities"] = validation.data
+    is_valid = validation.is_valid and not additional_errors
     with validation_area:
         if validation.is_valid:
             st.success("El JSON cumple el esquema.")
@@ -233,31 +323,36 @@ def _show_review(document_key: str, document_name: str, result: dict) -> None:
             st.warning(f"El JSON no cumple el esquema:\n{errors}")
         missing_fields = ", ".join(f"`{field}`" for field in validation.missing_fields)
         st.markdown(f"**Campos ausentes:** {missing_fields or 'ninguno'}")
+        for error in additional_errors:
+            st.warning(error)
 
     button_column, review_column = st.columns([1, 2], vertical_alignment="center")
     button_column.button(
         "Marcar como validado",
-        disabled=not validation.is_valid,
+        disabled=not is_valid,
         on_click=_set_validated,
         args=(document_key, True),
     )
     if review["validated"]:
         review_column.success("Validado por una persona.")
-    elif validation.is_valid:
+    elif is_valid:
         review_column.caption("Pendiente de validación humana.")
     else:
         review_column.caption("Corrige los errores para poder validarlo.")
 
     st.markdown("##### Exportar")
-    # Se exporta el JSON editado, esté o no validado: el fichero JSON lo indica.
+    # Solo se exporta lo que una persona ha validado, no lo que haya en pantalla.
+    _show_export_notice(review)
     files = {}
-    if validation.is_valid:
+    exported_entities = review.get("validated_entities")
+    if exported_entities is not None:
+        additional = review.get("validated_additional_fields", {})
         files = {
             "json": to_json_bytes(
-                document_name, document_type, validation.data, review["validated"]
+                document_name, document_type, exported_entities, True, additional
             ),
-            "csv": to_csv_bytes(validation.data),
-            "xlsx": to_excel_bytes(document_type, validation.data),
+            "csv": to_csv_bytes(exported_entities, additional),
+            "xlsx": to_excel_bytes(document_type, exported_entities, additional),
         }
     export_columns = st.columns(len(EXPORT_FORMATS))
     for column, (extension, label, mime) in zip(
@@ -268,7 +363,7 @@ def _show_review(document_key: str, document_name: str, result: dict) -> None:
             files.get(extension, b""),
             file_name=export_file_name(document_name, extension),
             mime=mime,
-            disabled=not validation.is_valid,
+            disabled=extension not in files,
             width="stretch",
         )
 
@@ -311,28 +406,39 @@ def _show_profile_review(document_key: str, document_name: str, result: dict) ->
                     + "\n".join(f"- {error}" for error in validation.errors)
                 )
 
+    additional_errors = _show_additional_fields_editor(
+        document_key, review, editor_key, result
+    )
+    for error in additional_errors:
+        st.warning(error)
+    is_valid = validation is not None and validation.is_valid and not additional_errors
+
     button_column, review_column = st.columns([1, 2], vertical_alignment="center")
     button_column.button(
         "Marcar como validado",
-        disabled=validation is None or not validation.is_valid,
+        disabled=not is_valid,
         on_click=_set_validated,
         args=(document_key, True),
         key=f"profile-validate:{review['id']}",
     )
     if review["validated"]:
         review_column.success("Validado por una persona.")
-    elif validation is not None and validation.is_valid:
+    elif is_valid:
         review_column.caption("Pendiente de validación humana.")
     else:
-        review_column.caption("Corrige el JSON para poder validarlo.")
+        review_column.caption("Corrige los errores para poder validarlo.")
 
+    # Solo se exporta lo que una persona ha validado, no lo que haya en pantalla.
+    _show_export_notice(review)
     files = {}
-    if validation is not None and validation.is_valid:
+    exported_entities = review.get("validated_entities")
+    if exported_entities is not None:
+        additional = review.get("validated_additional_fields", {})
         files = {
             "json": to_json_bytes(
-                document_name, profile.id, review["entities"], review["validated"]
+                document_name, profile.id, exported_entities, True, additional
             ),
-            "csv": to_csv_bytes(review["entities"]),
+            "csv": to_csv_bytes(exported_entities, additional),
         }
     export_columns = st.columns(2)
     for column, (extension, label, mime) in zip(
@@ -1057,15 +1163,22 @@ with chat_tab:
     if not has_processed_document:
         st.info("Procesa correctamente el documento para habilitar las consultas.")
 
-    if has_processed_document and not current_result.get("profile_id"):
+    if has_processed_document:
+        is_profile_document = bool(current_result.get("profile_id"))
         additional_fields = current_result.get("additional_fields", {})
-        if isinstance(additional_fields, dict) and additional_fields:
-            st.markdown("#### Campos adicionales extraídos")
+        current_fields = (
+            st.session_state.get("document_reviews", {})
+            .get(document_key, {})
+            .get("additional_fields", additional_fields)
+        )
+        if isinstance(current_fields, dict) and current_fields:
+            st.markdown("#### Campos adicionales")
+            st.caption("Se editan en la pestaña «Documento», con el resto del JSON.")
             st.dataframe(
                 pd.DataFrame(
                     [
                         {"Campo": field, "Valor": value}
-                        for field, value in additional_fields.items()
+                        for field, value in current_fields.items()
                     ]
                 ),
                 hide_index=True,
@@ -1084,16 +1197,28 @@ with chat_tab:
             )
         if extract_field:
             try:
-                with st.spinner("Buscando el campo en la imagen..."):
-                    extracted_field = extraer_campo_adicional(
-                        image_bytes,
-                        field_name,
-                        current_result,
-                        model_client=client,
-                        entidades_validadas=st.session_state.get("document_reviews", {})
-                        .get(document_key, {})
-                        .get("validated_entities"),
-                    )
+                stored_review = st.session_state.get("document_reviews", {}).get(
+                    document_key, {}
+                )
+                review_data = {
+                    "model_client": client,
+                    "entidades_validadas": stored_review.get("validated_entities"),
+                    "campos_adicionales": stored_review.get("additional_fields"),
+                }
+                with st.spinner("Buscando el campo en el documento..."):
+                    if is_profile_document:
+                        # Un PDF o una imagen sin perfil médico: se busca en su OCR.
+                        ocr_lines = (
+                            st.session_state.get("document_ocr", {}).get(document_key)
+                            or {}
+                        ).get("lines")
+                        extracted_field = extraer_campo_adicional_con_perfil(
+                            ocr_lines or [], field_name, current_result, **review_data
+                        )
+                    else:
+                        extracted_field = extraer_campo_adicional(
+                            image_bytes, field_name, current_result, **review_data
+                        )
             except ErrorProcesamiento as error:
                 _show_error(error.message, str(error))
             except Exception as error:
@@ -1105,6 +1230,10 @@ with chat_tab:
                 stored_result = st.session_state["document_results"][document_key]
                 stored_fields = stored_result.setdefault("additional_fields", {})
                 stored_fields.update(extracted_field)
+                review = _review(document_key, current_result)
+                review.setdefault("additional_fields", {}).update(extracted_field)
+                review["additional_version"] = review.get("additional_version", 0) + 1
+                _set_validated(document_key, False)
                 st.rerun()
 
     review = st.session_state.get("document_reviews", {}).get(document_key, {})
@@ -1196,6 +1325,11 @@ with chat_tab:
                     ],
                     validated_entities,
                     model_client=client,
+                    campos_adicionales_validados=(
+                        review.get("validated_additional_fields")
+                        if validated_entities is not None
+                        else None
+                    ),
                 )
         except ErrorProcesamiento as error:
             _show_error(error.message, str(error))

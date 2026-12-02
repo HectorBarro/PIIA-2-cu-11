@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Literal, NotRequired, TypedDict
 
@@ -322,12 +323,16 @@ def responder_pregunta(
     entidades_validadas: dict[str, object] | None = None,
     *,
     model_client: ModelClient | None = None,
+    campos_adicionales_validados: dict[str, str] | None = None,
 ) -> ResultadoPregunta:
     """Resuelve la pregunta contra el JSON y responde con sus valores.
 
     Con `entidades_validadas`, el JSON que una persona ha dado por bueno,
-    responde con él en lugar del que extrajo el modelo. Cada evidencia lleva
-    los cambios entre los dos que la afectan, y la respuesta los menciona. Sin
+    responde con él en lugar del que extrajo el modelo. Con
+    `campos_adicionales_validados` responde también con los campos adicionales
+    que una persona ha revisado. Cada evidencia lleva los cambios entre lo
+    extraído y lo validado que la afectan, y la respuesta los menciona; los de
+    los campos adicionales se citan como `additional_fields.<nombre>`. Sin
     `model_client`, crea el cliente desde el entorno.
     """
     if not isinstance(pregunta, str) or not pregunta.strip():
@@ -339,6 +344,11 @@ def responder_pregunta(
     if entidades_validadas is not None:
         changes = entity_changes(context["entities"], entidades_validadas)
         context["entities"] = entidades_validadas
+        if campos_adicionales_validados is not None:
+            changes += _additional_changes(
+                context["additional_fields"], campos_adicionales_validados
+            )
+            context["additional_fields"] = campos_adicionales_validados
     client = model_client or _model_client()
     try:
         response = client.answer_question(context, pregunta, historial)
@@ -445,24 +455,17 @@ def extraer_campo_adicional(
     *,
     model_client: ModelClient | None = None,
     entidades_validadas: dict | None = None,
+    campos_adicionales: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Extrae un campo visible en la imagen, separado del esquema original.
 
     Sin `model_client`, crea el cliente desde el entorno. Con
-    `entidades_validadas`, el último JSON que validó una persona, un campo que
-    ella corrigió devuelve su valor validado y no el que lee el modelo en la
-    imagen. Lo reconoce porque el nombre pedido es la ruta del campo, porque
-    una consulta al JSON validado, sin la imagen, lo relaciona con ese campo
-    («nombre del paciente» con `patient.name`) o porque el modelo lee el valor
-    original que la persona corrigió.
+    `campos_adicionales`, los campos ya guardados en la revisión, y con
+    `entidades_validadas`, el último JSON que validó una persona, devuelve el
+    valor que ella editó y no el que lee el modelo en la imagen (ver
+    `_resolver_campo_adicional`).
     """
-    field_name = nombre_campo.strip()
-    if not field_name:
-        raise ErrorProcesamiento(
-            STAGE_ADDITIONAL_FIELD,
-            "Escribe el nombre del campo.",
-            kind=KIND_EMPTY_FIELD_NAME,
-        )
+    field_name = _requested_field_name(nombre_campo)
     if (
         not isinstance(resultado, dict)
         or resultado.get("document_type") not in DOCUMENT_TYPES
@@ -478,6 +481,103 @@ def extraer_campo_adicional(
         raise ErrorProcesamiento(
             STAGE_ADDITIONAL_FIELD, str(error), kind=KIND_IMAGE
         ) from error
+
+    return _resolver_campo_adicional(
+        field_name,
+        resultado,
+        entidades_validadas,
+        campos_adicionales,
+        model_client,
+        lambda client: client.extract_additional_field(
+            resultado["document_type"], image_data_url, field_name
+        ),
+    )
+
+
+def extraer_campo_adicional_con_perfil(
+    bloques_ocr: list[dict[str, object]],
+    nombre_campo: str,
+    resultado: ResultadoProcesamiento | None,
+    *,
+    model_client: ModelClient | None = None,
+    entidades_validadas: dict | None = None,
+    campos_adicionales: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Extrae un campo adicional de un documento con perfil genérico.
+
+    Lo busca en los bloques OCR del documento, que pueden ser de un PDF de varias
+    páginas, y no en una imagen. Las demás reglas son las de
+    `extraer_campo_adicional()`.
+    """
+    field_name = _requested_field_name(nombre_campo)
+    if (
+        not isinstance(resultado, dict)
+        or not isinstance(resultado.get("profile_id"), str)
+        or not isinstance(resultado.get("entities"), dict)
+    ):
+        raise ErrorProcesamiento(
+            STAGE_ADDITIONAL_FIELD,
+            "Procesa correctamente el documento antes de solicitar campos.",
+            kind=KIND_NO_DOCUMENT,
+        )
+    if not bloques_ocr:
+        raise ErrorProcesamiento(
+            STAGE_ADDITIONAL_FIELD,
+            "No hay texto OCR del documento donde buscar el campo.",
+            kind=KIND_NO_DOCUMENT,
+        )
+    profile_name = resultado.get("profile_name") or resultado["profile_id"]
+    return _resolver_campo_adicional(
+        field_name,
+        resultado,
+        entidades_validadas,
+        campos_adicionales,
+        model_client,
+        lambda client: client.extract_additional_field_from_ocr(
+            str(profile_name), bloques_ocr, field_name
+        ),
+    )
+
+
+def _requested_field_name(nombre_campo: str) -> str:
+    field_name = nombre_campo.strip()
+    if not field_name:
+        raise ErrorProcesamiento(
+            STAGE_ADDITIONAL_FIELD,
+            "Escribe el nombre del campo.",
+            kind=KIND_EMPTY_FIELD_NAME,
+        )
+    return field_name
+
+
+def _resolver_campo_adicional(
+    field_name: str,
+    resultado: ResultadoProcesamiento,
+    entidades_validadas: dict | None,
+    campos_adicionales: dict[str, str] | None,
+    model_client: ModelClient | None,
+    leer_campo: Callable[[ModelClient], ModelResponse],
+) -> dict[str, str]:
+    """Resuelve un campo adicional, primero con lo que ya editó una persona.
+
+    En este orden: un campo ya guardado en `campos_adicionales`, que se devuelve
+    sin leer el documento para no pisar lo editado; un campo del JSON validado
+    que una persona corrigió, si el nombre pedido es su ruta o una consulta al
+    JSON validado, sin el documento, lo relaciona con él («nombre del paciente»
+    con `patient.name`); y, por último, `leer_campo`, que lo busca en el
+    documento. Si lo que lee es el valor original que la persona corrigió,
+    devuelve el validado.
+    """
+    stored = next(
+        (
+            (name, value)
+            for name, value in (campos_adicionales or {}).items()
+            if name.casefold() == field_name.casefold()
+        ),
+        None,
+    )
+    if stored is not None:
+        return {stored[0]: stored[1]}
 
     corrections = _scalar_corrections(resultado, entidades_validadas)
     by_path = next(
@@ -495,9 +595,7 @@ def extraer_campo_adicional(
         return {field_name: _validated_text(corrected_by_name, field_name)}
 
     try:
-        response = client.extract_additional_field(
-            resultado["document_type"], image_data_url, field_name
-        )
+        response = leer_campo(client)
     except ModelError as error:
         raise ErrorProcesamiento.from_model_error(
             STAGE_ADDITIONAL_FIELD, error
@@ -730,7 +828,9 @@ def _validate_question_response(
             "value": value,
         }
         related_changes = (
-            _related_changes(changes, field) if source == "entities" else []
+            _related_changes(changes, _change_path(source, field))
+            if source in {"entities", "additional_fields"}
+            else []
         )
         if related_changes:
             evidence_item["changes"] = related_changes
@@ -753,8 +853,8 @@ def _validate_question_response(
                 [
                     change
                     for source, field in unresolved_fields
-                    if source == "entities"
-                    for change in _related_changes(changes, field)
+                    if source in {"entities", "additional_fields"}
+                    for change in _related_changes(changes, _change_path(source, field))
                 ]
             ),
             "evidence": [],
@@ -834,6 +934,24 @@ def _corrections_text(changes: list[EntityChange]) -> str:
         )
         for change in unique_changes
     )
+
+
+def _additional_changes(
+    extracted: object, validated: dict[str, str]
+) -> list[EntityChange]:
+    """Cambios de los campos adicionales, con la ruta `additional_fields.<nombre>`."""
+    original = extracted if isinstance(extracted, dict) else {}
+    return [
+        {**change, "field": f"additional_fields.{change['field']}"}
+        for change in entity_changes(original, validated)
+    ]
+
+
+def _change_path(source: str, field: str) -> str:
+    """La ruta con la que se cita un campo de cada origen en los cambios."""
+    if source == "additional_fields":
+        return f"additional_fields.{field}"
+    return field
 
 
 def _related_changes(changes: list[EntityChange], field: str) -> list[EntityChange]:
