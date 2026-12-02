@@ -1,0 +1,17 @@
+# Arranca la app en http://localhost:8501
+#   docker compose up --build   (otro puerto: APP_PORT=8502 docker compose up)
+# La clave y el modelo de Groq se leen del .env de esta carpeta (o del entorno).
+services:
+  app:
+    build: .
+    image: procesamiento-documental
+    ports:
+      - "${APP_PORT:-8501}:8501"
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
+    volumes:
+      # Dataset y perfiles guardados (data/profiles/): persisten fuera del contenedor.
+      - ./data:/app/data
+      - ./output:/app/output
+    restart: unless-stopped

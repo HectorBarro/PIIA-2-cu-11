@@ -331,6 +331,22 @@ Lanza la aplicación desde la raíz del repositorio:
 .\.venv\Scripts\python.exe -m streamlit run src/app.py
 ```
 
+#### Con Docker
+
+La app también se ejecuta en un contenedor, sin instalar Python ni dependencias:
+
+```bash
+docker compose up --build
+```
+
+Después, abre <http://localhost:8501>. Si ese puerto está ocupado, `APP_PORT=8502 docker compose up` usa otro.
+
+- `GROQ_API_KEY` y `GROQ_MODEL` se leen del `.env` de la raíz (o del entorno), igual que en local. El `.env` no entra en la imagen.
+- `data/` y `output/` se montan como volúmenes: el dataset no va dentro de la imagen (pesa unos 300 MB), y los perfiles guardados en `data/profiles/` y los reportes de `output/` siguen ahí al parar o borrar el contenedor.
+- El OCR (RapidOCR) y la conversión de PDF son locales y van dentro de la imagen, que no necesita red para eso; solo las llamadas a Groq salen a internet.
+- La imagen usa Python 3.12, instala las dependencias de `pyproject.toml` en una capa propia (reconstruir tras cambiar solo el código es rápido), corre con un usuario sin privilegios y tiene un `HEALTHCHECK` sobre `/_stcore/health`. Pesa unos 1,7 GB.
+- No incluye las pruebas ni Ruff: se ejecutan en local, como se describe arriba.
+
 #### Demostración de fallos
 
 En un uso normal casi nunca se ve cómo responde la app cuando algo falla. Para enseñarlo en una presentación, lánzala en modo demostración:

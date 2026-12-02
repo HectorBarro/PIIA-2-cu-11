@@ -1,0 +1,30 @@
+# Secretos y entornos locales: nunca entran en la imagen.
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+
+# Control de versiones y herramientas.
+.git/
+.github/
+.agents/
+.claude/
+.vscode/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Los datos y los resultados se montan como volumen (ver docker-compose.yml).
+data/
+output/
+
+# No hacen falta para ejecutar la app.
+tests/
+Notebooks/
+docs/
+specs/
+decisions/
+script/

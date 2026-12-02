@@ -243,6 +243,10 @@ romper el esquema.
 4. La app lee el último reporte con `metricas.load_latest_metrics()` y lo
    muestra. No vuelve a evaluar.
 
+## Despliegue con Docker
+
+La app se empaqueta en una imagen (`Dockerfile`) y se arranca con `docker-compose.yml`. El contenedor ejecuta `streamlit run src/app.py` y contiene el código, las dependencias y los modelos de RapidOCR. No contiene el dataset ni los secretos: `data/` y `output/` se montan como volúmenes, y `GROQ_API_KEY` y `GROQ_MODEL` llegan por variables de entorno. El código sigue resolviendo sus rutas con `Path(__file__)`, así que la disposición dentro de la imagen (`/app/src`, `/app/data`) es la del repositorio.
+
 ## Decisiones que dan forma a la arquitectura
 
 | ADR | Efecto en la arquitectura |
