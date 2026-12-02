@@ -603,6 +603,56 @@ def test_answer_draws_the_ocr_box_for_its_evidence(app, monkeypatch):
     assert draw_calls == [[box]]
 
 
+def test_answer_evidence_is_a_table_inside_a_references_popover(app):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["chat_histories"] = {
+        key: [
+            {
+                "role": "assistant",
+                "content": "El paciente es Amit Singh.",
+                "evidence": [
+                    {
+                        "source": "entities",
+                        "field": "patient.name",
+                        "value": "Amit Singh",
+                    },
+                    {
+                        "source": "additional_fields",
+                        "field": "procedures",
+                        "value": [{"cpt": "99213"}],
+                    },
+                ],
+            }
+        ]
+    }
+
+    app.run()
+
+    assert not app.exception
+    assert any(
+        popover.proto.popover.label == "Referencias" for popover in app.get("popover")
+    )
+    tables = [
+        element.value
+        for element in app.dataframe
+        if list(element.value.columns) == ["Origen", "Campo", "Valor"]
+    ]
+    assert len(tables) == 1
+    assert tables[0].to_dict("records") == [
+        {"Origen": "Extraído", "Campo": "patient.name", "Valor": "Amit Singh"},
+        {
+            "Origen": "Campo adicional",
+            "Campo": "procedures",
+            "Valor": '[{"cpt": "99213"}]',
+        },
+    ]
+    assert not any('"source"' in code.value for code in app.code)
+
+
 def test_failed_extraction_shows_its_stage_without_tables(app):
     document = load_dataset()[0]
     app.session_state["document_results"] = {

@@ -599,6 +599,49 @@ def _show_latest_evaluation() -> None:
     st.dataframe(pd.DataFrame(report.rows), hide_index=True, width="stretch")
 
 
+def _evidence_table(evidence: list[dict[str, object]]) -> pd.DataFrame:
+    """Tabla de los campos que respaldan una respuesta, sin los cambios."""
+    sources = {"entities": "Extraído", "additional_fields": "Campo adicional"}
+    rows = []
+    for item in evidence:
+        value = item.get("value")
+        rows.append(
+            {
+                "Origen": sources.get(str(item.get("source")), item.get("source")),
+                "Campo": item.get("field"),
+                "Valor": (
+                    value
+                    if isinstance(value, str)
+                    else json.dumps(value, ensure_ascii=False)
+                ),
+            }
+        )
+    return pd.DataFrame(rows, columns=["Origen", "Campo", "Valor"])
+
+
+def _evidence_with_blocks(
+    evidence: list[dict[str, object]], ocr_evidence: object
+) -> list[dict[str, object]]:
+    """Añade a cada evidencia los bloques OCR citados por la extracción."""
+    result = []
+    for item in evidence:
+        image_item = dict(item)
+        if isinstance(ocr_evidence, dict):
+            field = item["field"]
+            blocks = [
+                block_id
+                for field_path, field_blocks in ocr_evidence.items()
+                if field_path == field
+                or field_path.startswith(f"{field}.")
+                or field_path.startswith(f"{field}[")
+                for block_id in field_blocks
+            ]
+            if blocks:
+                image_item["block_ids"] = blocks
+        result.append(image_item)
+    return result
+
+
 def _show_evidence_image(
     image_bytes: bytes,
     evidence: list[dict[str, object]],
@@ -1081,46 +1124,36 @@ with chat_tab:
     )
     for message in history:
         with st.chat_message(message["role"]):
-            st.markdown(message["content"])
             evidence = message.get("evidence", [])
             if evidence:
-                st.caption("Campos que respaldan la respuesta:")
-                st.code(
-                    json.dumps(
-                        [
-                            {
-                                key: value
-                                for key, value in item.items()
-                                if key != "changes"
-                            }
-                            for item in evidence
-                        ],
-                        ensure_ascii=False,
-                        indent=2,
-                    ),
-                    language="json",
+                # La respuesta ocupa el ancho; las referencias quedan a la derecha,
+                # plegadas, y solo se abren cuando la persona las necesita.
+                answer_column, references_column = st.columns(
+                    [5, 1], vertical_alignment="top"
                 )
-                if image_bytes is not None:
-                    ocr_evidence = current_result.get("ocr_evidence", {})
-                    image_evidence = []
-                    for item in evidence:
-                        image_item = dict(item)
-                        if isinstance(ocr_evidence, dict):
-                            matching_evidence = [
-                                field_blocks
-                                for field_path, field_blocks in ocr_evidence.items()
-                                if field_path == item["field"]
-                                or field_path.startswith(f"{item['field']}.")
-                                or field_path.startswith(f"{item['field']}[")
-                            ]
-                            if matching_evidence:
-                                image_item["block_ids"] = [
-                                    block_id
-                                    for field_blocks in matching_evidence
-                                    for block_id in field_blocks
-                                ]
-                        image_evidence.append(image_item)
-                    _show_evidence_image(image_bytes, image_evidence, ocr_result)
+                answer_column.markdown(message["content"])
+                references = references_column.popover(
+                    "Referencias", icon=":material/fact_check:", width="stretch"
+                )
+            else:
+                st.markdown(message["content"])
+                references = None
+            if references is not None:
+                with references:
+                    st.caption("Campos que respaldan la respuesta")
+                    st.dataframe(
+                        _evidence_table(evidence),
+                        hide_index=True,
+                        width="stretch",
+                    )
+                    if image_bytes is not None:
+                        _show_evidence_image(
+                            image_bytes,
+                            _evidence_with_blocks(
+                                evidence, current_result.get("ocr_evidence", {})
+                            ),
+                            ocr_result,
+                        )
             # Varias evidencias pueden compartir un cambio: se muestra una vez.
             corrected_fields = {
                 change["field"]: change["original"]
