@@ -167,6 +167,8 @@ La consulta al documento y los campos adicionales se hicieron en la semana 4 sin
 
 ## Instalación y uso
 
+Hay dos formas de ejecutar la app: **con Docker** (no instalas Python ni dependencias; ver [Ejecutar con Docker](#ejecutar-con-docker)) o **en local** con un entorno virtual, como se explica a continuación.
+
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate · Linux/macOS: source .venv/bin/activate
@@ -183,6 +185,103 @@ GROQ_MODEL=qwen/qwen3.8-27b
 ```
 
 > **Privacidad:** en el flujo médico del dataset, la imagen se envía a Groq. En el flujo genérico, el OCR y el renderizado PDF son locales, pero el texto reconocido, las coordenadas, el perfil y los datos extraídos se envían a Groq para proponer campos y extraer. Las consultas envían el JSON y la pregunta, no la imagen. No proceses documentos que no estés autorizado a compartir con ese servicio.
+
+### Ejecutar con Docker
+
+Es la forma más sencilla de arrancar la app: solo necesitas Docker. El OCR, los modelos y las dependencias van dentro de la imagen.
+
+**Requisitos**
+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows y macOS) o Docker Engine con el plugin Compose (Linux), **abierto y en marcha**.
+- Comprueba que funciona con `docker compose version` y `docker info`. Si `docker info` da un error de conexión, Docker no está arrancado.
+
+**1. Preparar el proyecto (solo una vez)**
+
+```bash
+git clone https://github.com/HectorBarro/PIIA-2-cu-11.git
+cd PIIA-2-cu-11
+```
+
+Crea en la raíz un fichero `.env` con tu clave de Groq y el modelo (el mismo que en la instalación local; no se sube a git):
+
+```
+GROQ_API_KEY=tu_clave
+GROQ_MODEL=qwen/qwen3.8-27b
+```
+
+El dataset ya viene en el repositorio (`data/raw/` y `data/processed/`). Sin `.env` la app arranca, pero el botón «Procesar documento» queda desactivado y el panel lateral dice «Modelo: sin configurar».
+
+**2. Primera vez: construir y arrancar**
+
+```bash
+docker compose up --build -d
+```
+
+- `--build` construye la imagen. La primera vez tarda unos minutos y descarga alrededor de 1,7 GB.
+- `-d` deja el contenedor en segundo plano y te devuelve la terminal. Sin `-d`, los registros salen en la terminal y se para con `Ctrl+C`.
+- Cuando termine, abre <http://localhost:8501>. Tarda unos segundos en responder; `docker compose ps` muestra `healthy` cuando está lista.
+
+**3. Uso diario (el contenedor ya está creado)**
+
+`up --build` es para la primera vez y para actualizar. Después **no hace falta repetirlo**:
+
+| Quiero… | Comando |
+|---|---|
+| Parar la app | `docker compose stop` |
+| Volver a arrancarla | `docker compose start` |
+| Reiniciarla | `docker compose restart` |
+| Ver si está en marcha | `docker compose ps` |
+| Ver sus registros (salir con `Ctrl+C`) | `docker compose logs -f` |
+
+También puedes pararla y arrancarla con los botones de Docker Desktop. Si el contenedor no existe (por ejemplo, tras un `down`), `start` no hace nada: usa `docker compose up -d`, que no reconstruye la imagen si ya existe.
+
+El contenedor se reinicia solo al abrir Docker Desktop, salvo que lo hayas parado con `stop`.
+
+**4. Cuándo hay que volver a construir**
+
+| Qué ha cambiado | Qué hacer |
+|---|---|
+| El código (`src/`), por ejemplo tras un `git pull` | `docker compose up --build -d` |
+| Las dependencias (`pyproject.toml`) | `docker compose up --build -d` |
+| El `.env` (clave o modelo) | `docker compose up -d` (recrea el contenedor con las variables nuevas) |
+| Los datos de `data/` | Nada: es una carpeta compartida y se ve al momento |
+
+El código va copiado dentro de la imagen: si lo cambias y no reconstruyes, el contenedor sigue con el código antiguo.
+
+**5. Parar del todo y limpiar**
+
+```bash
+docker compose down              # borra el contenedor y su red; tus datos no se tocan
+docker compose down --rmi all    # además borra la imagen (se reconstruirá la próxima vez)
+```
+
+**Qué se guarda dónde**
+
+| Carpeta | Contenido | Al borrar el contenedor |
+|---|---|---|
+| `data/` | Dataset y perfiles guardados (`data/profiles/`) | Se conserva: es tu carpeta, compartida con el contenedor |
+| `output/` | Reportes de métricas y exportaciones | Se conserva |
+| Sesión de la app | Documentos subidos, revisiones y validaciones en curso | Se pierde al reiniciar o recargar: vive en la memoria de la sesión |
+
+Exporta lo validado antes de parar la app si lo necesitas.
+
+**Problemas frecuentes**
+
+- **`error during connect`, `Cannot connect to the Docker daemon` o `dockerDesktopLinuxEngine`:** Docker no está arrancado. Abre Docker Desktop, espera a que diga que está en marcha y repite el comando.
+- **`ports are not available … 8501`:** otro programa usa ese puerto, por ejemplo la app arrancada en local con `streamlit run`. Cierra esa app o usa otro puerto: `APP_PORT=8502 docker compose up -d` (en PowerShell: `$env:APP_PORT=8502; docker compose up -d`) y abre <http://localhost:8502>.
+- **«Procesar documento» está desactivado o el panel dice «Modelo: sin configurar»:** falta el `.env` o está vacío. Créalo en la raíz del proyecto, junto a `docker-compose.yml`, y ejecuta `docker compose up -d`.
+- **He cambiado el código y la app no lo refleja:** reconstruye con `docker compose up --build -d`.
+- **No se ve el dataset:** arranca desde la raíz del repositorio, donde está `docker-compose.yml`, para que `./data` apunte a la carpeta correcta.
+
+**Sin Docker Compose**
+
+Con la imagen ya construida (`docker build -t procesamiento-documental .`), este comando crea el contenedor equivalente. Después se para y se arranca con `docker stop piia` y `docker start piia`:
+
+```bash
+docker run -d --name piia -p 8501:8501 --env-file .env -v "$(pwd)/data:/app/data" -v "$(pwd)/output:/app/output" procesamiento-documental
+```
+
+En PowerShell, sustituye `$(pwd)` por `${PWD}`.
 
 ### Cómo funciona el procesamiento
 
@@ -330,22 +429,6 @@ Lanza la aplicación desde la raíz del repositorio:
 ```bash
 .\.venv\Scripts\python.exe -m streamlit run src/app.py
 ```
-
-#### Con Docker
-
-La app también se ejecuta en un contenedor, sin instalar Python ni dependencias:
-
-```bash
-docker compose up --build
-```
-
-Después, abre <http://localhost:8501>. Si ese puerto está ocupado, `APP_PORT=8502 docker compose up` usa otro.
-
-- `GROQ_API_KEY` y `GROQ_MODEL` se leen del `.env` de la raíz (o del entorno), igual que en local. El `.env` no entra en la imagen.
-- `data/` y `output/` se montan como volúmenes: el dataset no va dentro de la imagen (pesa unos 300 MB), y los perfiles guardados en `data/profiles/` y los reportes de `output/` siguen ahí al parar o borrar el contenedor.
-- El OCR (RapidOCR) y la conversión de PDF son locales y van dentro de la imagen, que no necesita red para eso; solo las llamadas a Groq salen a internet.
-- La imagen usa Python 3.12, instala las dependencias de `pyproject.toml` en una capa propia (reconstruir tras cambiar solo el código es rápido), corre con un usuario sin privilegios y tiene un `HEALTHCHECK` sobre `/_stcore/health`. Pesa unos 1,7 GB.
-- No incluye las pruebas ni Ruff: se ejecutan en local, como se describe arriba.
 
 #### Demostración de fallos
 
