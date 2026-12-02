@@ -27,7 +27,7 @@ Hoy en día, las organizaciones dedican mucho trabajo manual a leer, clasificar 
 - OCR local de documentos cargados, con coordenadas por bloque y página.
 - Perfiles documentales reutilizables, editables y guardados explícitamente en `data/profiles/`.
 - Interfaz en Streamlit: carga e inspección de la imagen, ejecución del procesamiento y visualización de los resultados.
-- Preguntas en lenguaje natural sobre el documento cargado (Visual QA).
+- Preguntas en lenguaje natural sobre el documento cargado, respondidas con los valores del JSON extraído y validado, sin volver a enviar la imagen ([ADR](decisions/consulta-por-rutas-json.md)).
 - Localización OCR en la imagen de los campos que respaldan una respuesta del chat.
 - Edición y validación humana de las entidades extraídas.
 - Exportación de los resultados a Excel, CSV y JSON.
@@ -163,7 +163,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Hecha |
 | [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
 
-La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec; `consulta-documento.md` solo cubre lo que se añade sobre ellos.
+La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec. Su comportamiento base está descrito en [`ARCHITECTURE.md`](ARCHITECTURE.md) (componente Integraciones y flujo 3, «Preguntar sobre el documento») y en el [ADR de consulta por rutas JSON](decisions/consulta-por-rutas-json.md); `consulta-documento.md` solo cubre lo que se añade sobre ellos.
 
 ## Instalación y uso
 

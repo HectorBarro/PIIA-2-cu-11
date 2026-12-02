@@ -239,7 +239,9 @@ romper el esquema.
    modelo (clasificación, JSON válidos, latencias, tokens e intentos). Al
    terminar imprime el coste estimado y si se cumplen los objetivos de calidad:
    la clasificación acierta al menos el 95 %, los JSON válidos son al menos el
-   90 % y la latencia p95 no pasa de 10 s.
+   90 %, la latencia p95 no pasa de 10 s y el coste extrapolado a las 1000
+   imágenes no pasa de 10 USD (`MAX_DATASET_COST_USD`). Sin precios, el
+   resultado queda «sin comprobar: falta el coste».
 4. La app lee el último reporte con `metricas.load_latest_metrics()` y lo
    muestra. No vuelve a evaluar.
 
