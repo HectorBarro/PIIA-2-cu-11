@@ -30,6 +30,9 @@ En la única ejecución hecha desde este cambio (19-11-2026, 18:25, `PROMPT_VERS
 - **Reintentar sin dar los errores.** Rechazada: con `temperature=0` la respuesta se repetiría.
 - **Más de 3 llamadas.** Rechazada: cada corrección vuelve a enviar la conversación y gasta cuota, que es el recurso escaso del proyecto (200 000 tokens al día en el nivel `on_demand`). Si 3 llamadas no bastan, la respuesta se marca como inválida y cuenta como fallo en la evaluación.
 
+## Pendiente: confirmar el límite de 3
+El 3 se fijó por la cuota, no por una medición. La evaluación guarda `attempts`, pero ese número suma la clasificación, la extracción y los reintentos por errores transitorios (429), así que no dice cuántas correcciones de formato hicieron falta. En la ejecución del 26-11-2026 (24 documentos) los 23 JSON que llegaron a extraerse fueron válidos, pero no se puede separar en cuáles bastó la primera llamada. En la próxima medición completa hay que registrar aparte las llamadas de corrección de formato y anotar aquí cuántos documentos se resuelven en la primera, la segunda y la tercera, para confirmar o ajustar el 3.
+
 ## Referencias
 - Salidas estructuradas de Groq, `json_object` frente a `json_schema`: https://console.groq.com/docs/structured-outputs
 - Códigos de error de Groq: https://console.groq.com/docs/errors
