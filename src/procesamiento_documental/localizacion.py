@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import TypedDict
 
 import numpy as np
-from PIL import Image, ImageDraw, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 from rapidocr_onnxruntime import RapidOCR
 
 
@@ -25,6 +25,7 @@ class OCRLine(TypedDict):
 
 BoundingBox = tuple[int, int, int, int]
 MIN_OCR_CONFIDENCE = 0.5
+_OCR_BOX_COLOR = (0, 112, 243)
 _NUMBER_PATTERN = re.compile(r"(?<![A-Za-z0-9])[-+]?\d[\d,]*(?:\.\d+)?")
 
 
@@ -154,6 +155,55 @@ def draw_evidence_boxes(image_bytes: bytes, boxes: list[BoundingBox]) -> bytes:
             ),
             outline=(255, 75, 75),
             width=width,
+        )
+
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
+
+
+def draw_numbered_boxes(
+    image_bytes: bytes, boxes: list[tuple[int, BoundingBox]]
+) -> bytes:
+    """Devuelve una copia PNG con todas las cajas del OCR, cada una con su número.
+
+    El número es el de la fila de la tabla de líneas, para poder casar una caja con
+    su texto y sus coordenadas. Las cajas van en azul, para no confundirlas con las
+    rojas de `draw_evidence_boxes()`.
+    """
+    try:
+        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except (UnidentifiedImageError, OSError) as error:
+        raise ErrorOCR("No se pudo leer la imagen para dibujar el OCR.") from error
+
+    draw = ImageDraw.Draw(image)
+    width = max(2, min(image.size) // 400)
+    font = ImageFont.load_default(size=max(12, min(image.size) // 50))
+    padding = max(2, width)
+    for number, (left, top, right, bottom) in boxes:
+        left, top = max(0, left), max(0, top)
+        draw.rectangle(
+            (left, top, min(image.width - 1, right), min(image.height - 1, bottom)),
+            outline=_OCR_BOX_COLOR,
+            width=width,
+        )
+        label = str(number)
+        text_left, text_top, text_right, text_bottom = draw.textbbox(
+            (0, 0), label, font=font
+        )
+        label_width = text_right - text_left + 2 * padding
+        label_height = text_bottom - text_top + 2 * padding
+        # La etiqueta va justo encima de la caja y, si no cabe, dentro de ella.
+        label_top = top - label_height if top >= label_height else top
+        draw.rectangle(
+            (left, label_top, left + label_width, label_top + label_height),
+            fill=_OCR_BOX_COLOR,
+        )
+        draw.text(
+            (left + padding - text_left, label_top + padding - text_top),
+            label,
+            fill=(255, 255, 255),
+            font=font,
         )
 
     output = io.BytesIO()

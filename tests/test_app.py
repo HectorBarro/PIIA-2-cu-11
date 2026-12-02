@@ -1162,3 +1162,273 @@ def test_references_can_be_expanded_into_a_large_dialog(app, monkeypatch):
     assert not app.exception
     assert len(reference_tables()) == 2
     assert len(draw_calls) == 3
+
+
+def _ocr_state(document, box):
+    key = str(document.image_path.resolve())
+    return key, {
+        key: {
+            "pages": [document.image_path.read_bytes()],
+            "lines": [
+                {
+                    "block_id": "p1-b1",
+                    "page": 1,
+                    "text": "Amit Singh",
+                    "box": box,
+                    "confidence": 0.9123,
+                },
+                {
+                    "block_id": "p1-b2",
+                    "page": 1,
+                    "text": "Lilavati Hospital",
+                    "box": (5, 6, 70, 30),
+                    "confidence": 0.8,
+                },
+            ],
+            "error": None,
+        }
+    }
+
+
+def _ocr_tables(app):
+    return [
+        element.value
+        for element in app.dataframe
+        if "Izquierda" in list(element.value.columns)
+    ]
+
+
+def test_ocr_view_is_off_until_the_toggle_is_turned_on(app, monkeypatch):
+    document = load_dataset()[0]
+    key, ocr = _ocr_state(document, (10, 20, 80, 40))
+    drawn = []
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_numbered_boxes",
+        lambda image, boxes: drawn.append(boxes) or image,
+    )
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_ocr"] = ocr
+
+    app.run()
+
+    assert not app.exception
+    toggle = next(t for t in app.toggle if t.label == "Ver texto y cajas del OCR")
+    assert not toggle.disabled
+    assert not toggle.value
+    assert _ocr_tables(app) == []
+    assert drawn == []
+
+
+def test_ocr_view_shows_numbered_boxes_and_a_table_of_coordinates(app, monkeypatch):
+    document = load_dataset()[0]
+    key, ocr = _ocr_state(document, (10, 20, 80, 40))
+    drawn = []
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_numbered_boxes",
+        lambda image, boxes: drawn.append(boxes) or image,
+    )
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_ocr"] = ocr
+    app.run()
+
+    next(t for t in app.toggle if t.label == "Ver texto y cajas del OCR").set_value(
+        True
+    ).run()
+
+    assert not app.exception
+    assert drawn == [[(1, (10, 20, 80, 40)), (2, (5, 6, 70, 30))]]
+    (table,) = _ocr_tables(app)
+    assert table.to_dict("records")[0] == {
+        "N.º": 1,
+        "Página": 1,
+        "Texto": "Amit Singh",
+        "Confianza": 0.9123,
+        "Izquierda": 10,
+        "Arriba": 20,
+        "Derecha": 80,
+        "Abajo": 40,
+        "Bloque": "p1-b1",
+    }
+    assert any("2 líneas reconocidas" in caption.value for caption in app.caption)
+
+
+def test_ocr_view_can_be_expanded_into_a_large_dialog(app, monkeypatch):
+    document = load_dataset()[0]
+    key, ocr = _ocr_state(document, (10, 20, 80, 40))
+    drawn = []
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_numbered_boxes",
+        lambda image, boxes: drawn.append(boxes) or image,
+    )
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_ocr"] = ocr
+    app.run()
+    next(t for t in app.toggle if t.label == "Ver texto y cajas del OCR").set_value(
+        True
+    ).run()
+
+    _button(app, "Ampliar").click().run()
+
+    # La imagen con las cajas y la tabla se repiten en el diálogo.
+    assert not app.exception
+    assert len(_ocr_tables(app)) == 2
+    assert len(drawn) == 3
+
+
+def test_ocr_view_is_disabled_before_the_document_is_processed(app):
+    app.run()
+
+    toggles = [t for t in app.toggle if t.label == "Ver texto y cajas del OCR"]
+    assert not toggles or toggles[0].disabled
+
+
+def test_ocr_view_explains_when_the_ocr_failed_or_found_nothing(app):
+    document = load_dataset()[0]
+    key, ocr = _ocr_state(document, (10, 20, 80, 40))
+    app.session_state["document_results"] = {
+        key: _processed(document, document.ground_truth)
+    }
+    app.session_state["document_ocr"] = {key: {**ocr[key], "lines": []}}
+    app.run()
+
+    next(t for t in app.toggle if t.label == "Ver texto y cajas del OCR").set_value(
+        True
+    ).run()
+
+    assert not app.exception
+    assert any("no ha encontrado texto" in caption.value for caption in app.caption)
+
+    app.session_state["document_ocr"] = {key: {"lines": [], "error": "fallo"}}
+    app.run()
+
+    assert not app.exception
+    assert _ocr_tables(app) == []
+
+
+def _location_tables(app):
+    return [
+        element.value
+        for element in app.dataframe
+        if "Ubicación" in list(element.value.columns)
+    ]
+
+
+def _with_additional_fields(app, ocr):
+    document = load_dataset()[0]
+    key = str(document.image_path.resolve())
+    processed = _processed(document, document.ground_truth)
+    processed["additional_fields"] = {"paciente": "Amit Singh", "sala": "Z-99"}
+    app.session_state["document_results"] = {key: processed}
+    if ocr is not None:
+        app.session_state["document_ocr"] = {key: ocr}
+    return key
+
+
+def test_additional_fields_show_where_each_value_is_next_to_their_table(
+    app, monkeypatch
+):
+    box = (10, 20, 80, 40)
+    drawn = []
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_evidence_boxes",
+        lambda image, boxes: drawn.append(boxes) or image,
+    )
+    _with_additional_fields(
+        app,
+        {
+            "lines": [
+                {
+                    "block_id": "p1-b1",
+                    "page": 1,
+                    "text": "Amit Singh",
+                    "box": box,
+                    "confidence": 0.9,
+                }
+            ],
+            "error": None,
+        },
+    )
+
+    app.run()
+
+    assert not app.exception
+    assert any(
+        popover.proto.popover.label == "Ubicación" for popover in app.get("popover")
+    )
+    (table,) = _location_tables(app)
+    assert table.to_dict("records") == [
+        {
+            "Campo": "paciente",
+            "Valor": "Amit Singh",
+            "Ubicación": "Localizado",
+            "Página": 1,
+            "Izquierda": 10,
+            "Arriba": 20,
+            "Derecha": 80,
+            "Abajo": 40,
+        },
+        {
+            "Campo": "sala",
+            "Valor": "Z-99",
+            "Ubicación": "No localizado",
+            "Página": None,
+            "Izquierda": None,
+            "Arriba": None,
+            "Derecha": None,
+            "Abajo": None,
+        },
+    ]
+    # La imagen resalta la caja del valor localizado.
+    assert drawn == [[box]]
+    assert any("No se pudo localizar con fiabilidad" in c.value for c in app.caption)
+
+
+def test_additional_fields_location_can_be_expanded_into_a_large_dialog(
+    app, monkeypatch
+):
+    drawn = []
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.draw_evidence_boxes",
+        lambda image, boxes: drawn.append(boxes) or image,
+    )
+    _with_additional_fields(
+        app,
+        {
+            "lines": [
+                {
+                    "block_id": "p1-b1",
+                    "page": 1,
+                    "text": "Amit Singh",
+                    "box": (10, 20, 80, 40),
+                    "confidence": 0.9,
+                }
+            ],
+            "error": None,
+        },
+    )
+    app.run()
+    assert len(_location_tables(app)) == 1
+
+    _button(app, "Ampliar").click().run()
+
+    # La tabla de coordenadas y la imagen con las cajas se repiten en el diálogo.
+    assert not app.exception
+    assert len(_location_tables(app)) == 2
+    assert len(drawn) == 3
+
+
+def test_additional_fields_location_without_ocr_says_so(app):
+    _with_additional_fields(app, None)
+
+    app.run()
+
+    assert not app.exception
+    (table,) = _location_tables(app)
+    assert set(table["Ubicación"]) == {"Sin OCR"}
+    assert table["Izquierda"].isna().all()

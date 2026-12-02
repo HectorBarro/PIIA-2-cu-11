@@ -42,6 +42,7 @@ from procesamiento_documental.integraciones import (
 from procesamiento_documental.localizacion import (
     ErrorOCR,
     draw_evidence_boxes,
+    draw_numbered_boxes,
     locate_evidence,
     recognize_image,
     recognize_pages,
@@ -843,6 +844,173 @@ def _show_references_dialog(
         )
 
 
+def _ocr_lines_table(lines: list[dict[str, object]]) -> pd.DataFrame:
+    """Las líneas del OCR con su texto, su confianza y las coordenadas de su caja."""
+    return pd.DataFrame(
+        [
+            {
+                "N.º": number,
+                "Página": line.get("page", 1),
+                "Texto": line["text"],
+                "Confianza": line["confidence"],
+                "Izquierda": line["box"][0],
+                "Arriba": line["box"][1],
+                "Derecha": line["box"][2],
+                "Abajo": line["box"][3],
+                "Bloque": line.get("block_id", ""),
+            }
+            for number, line in enumerate(lines, start=1)
+        ]
+    )
+
+
+def _show_ocr_boxes(pages: list[bytes], lines: list[dict[str, object]]) -> None:
+    """Cada página con todas las cajas del OCR, numeradas como en la tabla."""
+    for page_number, page in enumerate(pages, start=1):
+        boxes = [
+            (number, line["box"])
+            for number, line in enumerate(lines, start=1)
+            if line.get("page", 1) == page_number
+        ]
+        try:
+            image = draw_numbered_boxes(page, boxes)
+        except ErrorOCR as error:
+            image = page
+            st.caption(OCR_DRAW_ERROR_NOTE)
+            with st.expander("Detalle técnico del error"):
+                st.code(str(error), language=None, wrap_lines=True)
+        st.image(
+            image,
+            caption=f"Página {page_number}" if len(pages) > 1 else None,
+            width="stretch",
+        )
+
+
+def _show_ocr_table(lines: list[dict[str, object]], height: int | None = None) -> None:
+    st.dataframe(
+        _ocr_lines_table(lines),
+        hide_index=True,
+        width="stretch",
+        height=height if height is not None else "auto",
+        column_config={"Confianza": st.column_config.NumberColumn(format="%.2f")},
+    )
+
+
+@st.dialog("Texto y cajas del OCR", width="large")
+def _show_ocr_dialog(pages: list[bytes], lines: list[dict[str, object]]) -> None:
+    """La imagen con todas las cajas del OCR y su tabla de coordenadas, en grande."""
+    _show_ocr_boxes(pages, lines)
+    st.caption("Líneas reconocidas, con las coordenadas de su caja en píxeles")
+    _show_ocr_table(lines)
+
+
+def _show_ocr_overview(document_key: str, fallback_pages: list[bytes]) -> None:
+    """Interruptor para ver lo que reconoce el OCR: cajas, texto y coordenadas."""
+    ocr_result = st.session_state.get("document_ocr", {}).get(document_key)
+    has_ocr = isinstance(ocr_result, dict)
+    shown = st.toggle(
+        "Ver texto y cajas del OCR",
+        key=f"ocr-view:{document_key}",
+        disabled=not has_ocr,
+        help="El OCR se ejecuta al procesar el documento.",
+    )
+    if not has_ocr or not shown:
+        return
+    if ocr_result.get("error"):
+        st.caption(OCR_UNAVAILABLE_NOTE)
+        return
+    lines = ocr_result.get("lines", [])
+    if not lines:
+        st.caption("El OCR no ha encontrado texto en el documento.")
+        return
+    pages = ocr_result.get("pages") or fallback_pages
+    _show_ocr_boxes(pages, lines)
+    st.caption(f"{len(lines)} líneas reconocidas")
+    _show_ocr_table(lines, height=240)
+    if st.button(
+        "Ampliar",
+        icon=":material/open_in_full:",
+        key=f"ocr-expand:{document_key}",
+    ):
+        _show_ocr_dialog(pages, lines)
+
+
+_LOCATION_COLUMNS = ["Campo", "Valor", "Ubicación", "Página"] + [
+    "Izquierda",
+    "Arriba",
+    "Derecha",
+    "Abajo",
+]
+
+
+def _locations_table(
+    evidence: list[dict[str, object]], ocr_result: dict[str, object] | None
+) -> pd.DataFrame:
+    """Dónde está en la imagen el valor de cada campo, con las coordenadas del OCR.
+
+    Una fila por caja encontrada; un valor que se encuentra en varios sitios tiene
+    varias filas, y uno que no se localiza con fiabilidad, una fila sin coordenadas.
+    """
+    usable = isinstance(ocr_result, dict) and not ocr_result.get("error")
+    lines = ocr_result.get("lines", []) if usable else []
+    pages = sorted({line.get("page", 1) for line in lines}) or [1]
+    rows = []
+    for item in evidence:
+        found = False
+        for page in pages:
+            page_lines = [line for line in lines if line.get("page", 1) == page]
+            boxes, _ = locate_evidence([item], page_lines)
+            for left, top, right, bottom in boxes:
+                found = True
+                rows.append(
+                    {
+                        "Campo": item["field"],
+                        "Valor": item["value"],
+                        "Ubicación": "Localizado",
+                        "Página": page,
+                        "Izquierda": left,
+                        "Arriba": top,
+                        "Derecha": right,
+                        "Abajo": bottom,
+                    }
+                )
+        if not found:
+            rows.append(
+                {
+                    "Campo": item["field"],
+                    "Valor": item["value"],
+                    "Ubicación": "No localizado" if usable else "Sin OCR",
+                }
+            )
+    table = pd.DataFrame(rows, columns=_LOCATION_COLUMNS)
+    for column in _LOCATION_COLUMNS[3:]:
+        table[column] = table[column].astype("Int64")
+    return table
+
+
+def _show_locations(
+    evidence: list[dict[str, object]],
+    image_bytes: bytes | None,
+    ocr_result: dict[str, object] | None,
+) -> None:
+    """La tabla de coordenadas y la imagen con las cajas de esos valores."""
+    st.caption("Dónde está cada valor en la imagen")
+    st.dataframe(
+        _locations_table(evidence, ocr_result), hide_index=True, width="stretch"
+    )
+    if image_bytes is not None:
+        _show_evidence_image(image_bytes, evidence, ocr_result)
+
+
+@st.dialog("Ubicación de los campos adicionales", width="large")
+def _show_locations_dialog(
+    evidence: list[dict[str, object]],
+    image_bytes: bytes | None,
+    ocr_result: dict[str, object] | None,
+) -> None:
+    _show_locations(evidence, image_bytes, ocr_result)
+
+
 def _report_row(
     name: str, origin: str, expected_type: str | None, result: object
 ) -> dict[str, object]:
@@ -1062,6 +1230,8 @@ with document_tab:
                         else None,
                         width="stretch",
                     )
+                if document_key is not None:
+                    _show_ocr_overview(document_key, preview_pages)
             else:
                 st.error(
                     "El contenido no corresponde a una imagen JPEG/PNG o a un PDF."
@@ -1202,7 +1372,10 @@ with chat_tab:
         if isinstance(current_fields, dict) and current_fields:
             st.markdown("#### Campos adicionales")
             st.caption("Se editan en la pestaña «Documento», con el resto del JSON.")
-            st.dataframe(
+            table_column, locations_column = st.columns(
+                [5, 1], vertical_alignment="top"
+            )
+            table_column.dataframe(
                 pd.DataFrame(
                     [
                         {"Campo": field, "Valor": value}
@@ -1212,6 +1385,24 @@ with chat_tab:
                 hide_index=True,
                 width="stretch",
             )
+            # La ubicación de cada valor queda plegada, a la derecha de la tabla.
+            field_evidence = [
+                {"source": "additional_fields", "field": field, "value": value}
+                for field, value in current_fields.items()
+            ]
+            field_ocr = st.session_state.get("document_ocr", {}).get(document_key)
+            with locations_column.popover(
+                "Ubicación", icon=":material/location_on:", width="stretch"
+            ):
+                expand_locations = st.button(
+                    "Ampliar",
+                    icon=":material/open_in_full:",
+                    key=f"expand-locations:{document_key}",
+                    width="stretch",
+                )
+                _show_locations(field_evidence, image_bytes, field_ocr)
+            if expand_locations:
+                _show_locations_dialog(field_evidence, image_bytes, field_ocr)
 
         with st.form(key=f"additional_field_form_{document_key}"):
             field_name = st.text_input(

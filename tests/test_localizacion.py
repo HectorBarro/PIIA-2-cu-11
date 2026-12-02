@@ -8,10 +8,17 @@ from PIL import Image
 from procesamiento_documental.localizacion import (
     ErrorOCR,
     draw_evidence_boxes,
+    draw_numbered_boxes,
     locate_evidence,
     recognize_image,
     recognize_pages,
 )
+
+
+def _pixels(image):
+    """Los píxeles RGB de una imagen, sin depender de la versión de Pillow."""
+    data = image.convert("RGB").tobytes()
+    return list(zip(data[0::3], data[1::3], data[2::3], strict=True))
 
 
 def _line(text, box, confidence=0.95, *, block_id="p1-b1", page=1):
@@ -215,3 +222,59 @@ def test_recognize_pages_assigns_page_scoped_block_ids(monkeypatch):
 
     assert calls == [1, 2]
     assert [line["block_id"] for line in lines] == ["p1-b1", "p2-b1"]
+
+
+def test_draw_numbered_boxes_marks_every_box_and_its_number():
+    image = Image.new("RGB", (200, 200), color="white")
+    source = io.BytesIO()
+    image.save(source, format="PNG")
+
+    annotated = Image.open(
+        io.BytesIO(
+            draw_numbered_boxes(
+                source.getvalue(), [(1, (20, 60, 90, 90)), (2, (100, 120, 180, 150))]
+            )
+        )
+    )
+
+    blue = (0, 112, 243)
+    assert annotated.format == "PNG"
+    assert annotated.size == (200, 200)
+    # El borde de cada caja es azul, distinto del rojo de las evidencias.
+    assert annotated.getpixel((20, 75)) == blue
+    assert annotated.getpixel((100, 135)) == blue
+    # Cada caja lleva su número en una etiqueta justo encima.
+    label = _pixels(annotated.crop((20, 40, 40, 60)))
+    assert blue in label
+    assert (255, 255, 255) in label
+    # Lo que no es caja ni etiqueta no cambia.
+    assert annotated.getpixel((150, 20)) == (255, 255, 255)
+
+
+def test_draw_numbered_boxes_puts_the_label_inside_a_box_at_the_top_edge():
+    source = io.BytesIO()
+    Image.new("RGB", (100, 100), color="white").save(source, format="PNG")
+
+    annotated = Image.open(
+        io.BytesIO(draw_numbered_boxes(source.getvalue(), [(7, (10, 0, 60, 40))]))
+    )
+
+    # No cabe encima de la caja, así que la etiqueta queda dentro, más allá del
+    # borde de 2 píxeles: hay fondo azul y el número en blanco.
+    inside = _pixels(annotated.crop((13, 3, 25, 12)))
+    assert (0, 112, 243) in inside
+    assert (255, 255, 255) in inside
+
+
+def test_draw_numbered_boxes_without_boxes_returns_the_same_picture():
+    source = io.BytesIO()
+    Image.new("RGB", (30, 30), color="white").save(source, format="PNG")
+
+    annotated = Image.open(io.BytesIO(draw_numbered_boxes(source.getvalue(), [])))
+
+    assert set(_pixels(annotated)) == {(255, 255, 255)}
+
+
+def test_draw_numbered_boxes_rejects_content_that_is_not_an_image():
+    with pytest.raises(ErrorOCR):
+        draw_numbered_boxes(b"no es una imagen", [(1, (1, 1, 5, 5))])
