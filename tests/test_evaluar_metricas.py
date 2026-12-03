@@ -6,7 +6,12 @@ from collections import Counter
 import pytest
 
 from procesamiento_documental.cliente import ModelError, ModelResponse
-from procesamiento_documental.ingesta import Document, load_dataset, sample_documents
+from procesamiento_documental.ingesta import (
+    Document,
+    batch_documents,
+    load_dataset,
+    sample_documents,
+)
 from procesamiento_documental.metricas import (
     DEFAULT_INPUT_PRICE,
     DEFAULT_OUTPUT_PRICE,
@@ -262,7 +267,7 @@ def batch_run(tmp_path, monkeypatch):
     monkeypatch.setattr(evaluar_metricas, "OUTPUT_DIR", tmp_path / "output")
     monkeypatch.setattr(evaluar_metricas, "BATCH_DIR", batch_dir)
     monkeypatch.setattr(evaluar_metricas, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(evaluar_metricas, "PER_TYPE", 2)
+    monkeypatch.setattr(evaluar_metricas, "BATCH_PER_TYPE", 2)
     monkeypatch.setattr(evaluar_metricas, "load_dotenv", lambda path: None)
     monkeypatch.setattr(evaluar_metricas.ModelClient, "from_env", lambda: client)
     monkeypatch.setattr(evaluar_metricas, "load_dataset", lambda: documents)
@@ -332,7 +337,7 @@ def test_lotes_de_distintos_integrantes_no_comparten_documentos(batch_run):
         ["--dia", "1"],
         ["--integrante", "4", "--dia", "1"],
         ["--integrante", "1", "--dia", "0"],
-        ["--integrante", "1", "--dia", "1", "--per-type", "13"],
+        ["--integrante", "1", "--dia", "1", "--per-type", "11"],
     ],
 )
 def test_argumentos_de_lote_invalidos(argv):
@@ -383,3 +388,18 @@ def test_un_precio_cambia_solo_ese_precio():
     args = evaluar_metricas._parse_args(["--precio-salida", "2"])
 
     assert (args.precio_entrada, args.precio_salida) == (DEFAULT_INPUT_PRICE, 2.0)
+
+
+def test_un_lote_tiene_10_documentos_de_cada_tipo(sample_spy, tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluar_metricas, "BATCH_DIR", tmp_path / "evaluacion")
+
+    evaluar_metricas.main(["--integrante", "1", "--dia", "1"])
+
+    expected = batch_documents(load_dataset(), 1, 10, seed=42)
+    assert [doc.image_path for doc in sample_spy] == [
+        doc.image_path for doc in expected
+    ]
+    assert Counter(doc.document_type for doc in sample_spy) == {
+        "bill": 10,
+        "discharge_summary": 10,
+    }

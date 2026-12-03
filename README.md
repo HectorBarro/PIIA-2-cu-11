@@ -163,7 +163,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Hecha |
 | [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Hecha |
 | [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
-| [`evaluacion-ampliada.md`](specs/evaluacion-ampliada.md) | Repartir la evaluación en lotes de 24 documentos entre los tres integrantes, subir cada lote al repositorio, juntarlos y mostrar el agregado en la app | 6 | En curso |
+| [`evaluacion-ampliada.md`](specs/evaluacion-ampliada.md) | Repartir la evaluación en lotes de 20 documentos entre los tres integrantes, subir cada lote al repositorio, juntarlos y mostrar el agregado en la app | 6 | En curso |
 
 La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec. Su comportamiento base está descrito en [`ARCHITECTURE.md`](ARCHITECTURE.md) (componente Integraciones y flujo 3, «Preguntar sobre el documento») y en el [ADR de consulta por rutas JSON](decisions/consulta-por-rutas-json.md); `consulta-documento.md` solo cubre lo que se añade sobre ellos.
 
@@ -378,7 +378,7 @@ La comparación es `compare_extraction()` de `metricas.py`: compara los campos n
 
 ### Evaluación ampliada entre los tres integrantes
 
-La cuota diaria de Groq solo da para unos 24 documentos por clave. Para medir sobre más documentos, cada integrante evalúa un lote distinto de 24 documentos (12 facturas y 12 informes de alta) cada día, con su propia clave, y los lotes se suben al repositorio. Ningún documento se repite entre lotes: cada tipo se baraja una vez con la semilla 42, y cada lote toma su propio tramo (`batch_documents()` de `ingesta.py`).
+La cuota diaria de Groq da para unos 24 documentos por clave, y en la práctica el último del lote se quedaba sin cuota. Para medir sobre más documentos, cada integrante evalúa cada día un lote distinto de 20 documentos (10 facturas y 10 informes de alta, `BATCH_PER_TYPE` en el script), con su propia clave, y los lotes se suben al repositorio. Ningún documento se repite entre lotes: cada tipo se baraja una vez con la semilla 42, y cada lote toma su propio tramo (`batch_documents()` de `ingesta.py`).
 
 | Día | Integrante 1 | Integrante 2 | Integrante 3 |
 |---|---|---|---|
@@ -399,7 +399,7 @@ git push
 
 El script escribe los CSV locales de `output/`, como siempre, y además `resultados/evaluacion/lote_<NN>.csv`. Este fichero se versiona y tiene una fila por documento: lote, integrante, fecha, modelo, `PROMPT_VERSION`, las columnas del CSV de métricas, las latencias, los tokens y los intentos. No guarda valores extraídos ni de referencia. Como cada integrante escribe su propio fichero, los `push` no entran en conflicto.
 
-Si la cuota corta un lote, se relanza el mismo comando otro día: el script reutiliza los documentos ya hechos y solo vuelve a procesar los que faltan o fallaron por la API. Si el lote se midió con otro modelo u otra `PROMPT_VERSION`, el script se niega a tocarlo. `--per-type N` (hasta 12) usa solo los N primeros documentos de cada tipo del lote, para hacer una prueba corta; ese lote de prueba hay que borrarlo antes de empezar.
+Si la cuota corta un lote, se relanza el mismo comando otro día: el script reutiliza los documentos ya hechos y solo vuelve a procesar los que faltan o fallaron por la API. Si el lote se midió con otro modelo u otra `PROMPT_VERSION`, el script se niega a tocarlo. `--per-type N` (hasta 10) usa solo los N primeros documentos de cada tipo del lote, para hacer una prueba corta; ese lote de prueba hay que borrarlo antes de empezar.
 
 Para juntar los lotes, después de `git pull`:
 

@@ -15,7 +15,7 @@ escribe dos CSV en `output/`:
   referencia, sin guardar los valores.
 
 Con `--integrante` y `--dia` (evaluación ampliada) procesa el lote que les toca
-(día 1: lotes 1 a 3; día 2: 4 a 6...), 12 documentos de cada tipo que no comparte
+(día 1: lotes 1 a 3; día 2: 4 a 6...), 10 documentos de cada tipo que no comparte
 ningún otro lote, y además lo guarda en `resultados/evaluacion/lote_<NN>.csv`,
 que se sube al repositorio. Si ese fichero ya existe, solo procesa los documentos
 que faltan o que fallaron por la API (un 429, por ejemplo).
@@ -68,6 +68,9 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 BATCH_DIR = PROJECT_ROOT / "resultados" / "evaluacion"
 
 PER_TYPE = 12
+# Documentos de cada tipo de un lote de la evaluación ampliada: 20 por lote, para
+# que quepa con holgura en la cuota diaria de una clave.
+BATCH_PER_TYPE = 10
 SEED = 42
 MEMBERS = 3
 STAGE_SCRIPT = "script"
@@ -216,12 +219,14 @@ def main(argv: list[str] | None = None) -> None:
     dataset = load_dataset()
     batch = None
     if args.integrante is None:
-        sample = sample_documents(dataset, per_type=args.per_type, seed=SEED)
+        sample = sample_documents(
+            dataset, per_type=args.per_type or PER_TYPE, seed=SEED
+        )
     else:
         batch = batch_number(args.integrante, args.dia, MEMBERS)
         try:
             sample = batch_documents(
-                dataset, batch, PER_TYPE, seed=SEED, take=args.per_type
+                dataset, batch, BATCH_PER_TYPE, seed=SEED, take=args.per_type
             )
         except ValueError as error:
             raise SystemExit(str(error)) from error
@@ -320,8 +325,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--per-type",
         type=_positive_int,
-        default=PER_TYPE,
-        help=f"documentos de cada tipo (por defecto, {PER_TYPE})",
+        help=(
+            f"documentos de cada tipo (por defecto, {PER_TYPE}; en un lote, "
+            f"{BATCH_PER_TYPE} como máximo)"
+        ),
     )
     parser.add_argument(
         "--integrante",
@@ -353,8 +360,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if (args.integrante is None) != (args.dia is None):
         parser.error("--integrante y --dia van juntos")
-    if args.integrante is not None and args.per_type > PER_TYPE:
-        parser.error(f"en un lote, --per-type no puede pasar de {PER_TYPE}")
+    if (
+        args.integrante is not None
+        and args.per_type is not None
+        and args.per_type > BATCH_PER_TYPE
+    ):
+        parser.error(f"en un lote, --per-type no puede pasar de {BATCH_PER_TYPE}")
     return args
 
 

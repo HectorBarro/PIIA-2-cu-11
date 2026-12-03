@@ -1,5 +1,5 @@
 ---
-description: Reparte la evaluación del modelo en lotes disjuntos de 24 documentos que cada integrante ejecuta con su clave de Groq durante varios días, sube cada lote al repositorio, los junta en un CSV agregado y muestra ese agregado en la pestaña «Reporte de métricas».
+description: Reparte la evaluación del modelo en lotes disjuntos de 20 documentos que cada integrante ejecuta con su clave de Groq durante varios días, sube cada lote al repositorio, los junta en un CSV agregado y muestra ese agregado en la pestaña «Reporte de métricas».
 state: En curso
 ---
 
@@ -12,7 +12,7 @@ state: En curso
 - La pestaña «Reporte de métricas» muestra en «Última evaluación» el `metricas_*.csv` más reciente de `output/`.
 
 ## Por qué
-La cuota de Groq (200 000 tokens al día por clave en el nivel `on_demand`, unos 4.700 tokens por documento) solo da para unos 24 documentos por clave y día. Las cifras de 24 documentos tienen mucha incertidumbre: un fallo mueve el acierto en 4 puntos. Si los tres integrantes evalúan lotes distintos con sus claves durante 3 o 4 días, se llega a unos 216-288 documentos.
+La cuota de Groq (200 000 tokens al día por clave en el nivel `on_demand`, unos 4.700 tokens por documento) solo da para unos 24 documentos por clave y día. Las cifras de 24 documentos tienen mucha incertidumbre: un fallo mueve el acierto en 4 puntos. Si los tres integrantes evalúan lotes distintos con sus claves durante 3 o 4 días, se llega a unos 180-240 documentos. Cada lote es de 20 documentos (10 por tipo), y no de 24, para que quepa con holgura en la cuota del día: en el primer lote de 24, el último documento se quedó sin cuota.
 
 Hay que resolver cuatro cosas:
 - los lotes no pueden repetir documentos, aunque alguien se salte un día;
@@ -30,8 +30,8 @@ Hay que resolver cuatro cosas:
      - lanza `ValueError` si el lote no cabe.
 2. **Lotes en `script/evaluar_metricas.py`:**
    - `--integrante {1,2,3}` y `--dia N` van juntos. Con ellos:
-     - la muestra es `batch_documents(load_dataset(), lote, 12, seed=42, take=per_type)`;
-     - `--per-type` no puede pasar de 12;
+     - la muestra es `batch_documents(load_dataset(), lote, BATCH_PER_TYPE, seed=42, take=per_type)`, con `BATCH_PER_TYPE = 10`;
+     - `--per-type` no puede pasar de 10;
      - además de los dos CSV de `output/`, se escribe `resultados/evaluacion/lote_<NN>.csv` con `BATCH_FIELDS` (`lote`, `integrante`, `fecha`, `modelo`, `prompt_version`, `METRICS_FIELDS`, latencias de clasificación y extracción, tokens de entrada y salida, e intentos).
    - Si el lote ya existe:
      - se reutilizan sus filas sin `etapa_error` y solo se procesan los documentos que faltan o fallaron;
