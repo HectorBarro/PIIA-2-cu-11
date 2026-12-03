@@ -148,7 +148,7 @@ detalle de cada uno está en la tabla siguiente.
 | **Exportación** (`exportacion.py`) | Genera en memoria los ficheros de descarga del resultado corregido. | Nombre del documento, tipo, entidades editadas y marca de validación. | Bytes de `.json`, `.csv` y `.xlsx`. |
 | **Ingesta** (`ingesta.py`) | Lee el dataset, valida JPEG/PNG/PDF y renderiza los PDF como imágenes de página. | Rutas del dataset o bytes subidos. | Lista de `Document` o imágenes de página. |
 | **Métricas** (`metricas.py`) | Compara la extracción con la verdad limpia campo a campo, resume los reportes y localiza el último de `output/`. | JSON de referencia y predicho, CSV de `output/`. | `ExtractionMetrics`, `MetricsSummary`, `MetricsReport`. |
-| **Evaluación** (`script/evaluar_metricas.py`) | Procesa una muestra del dataset con la misma tubería que la app, llamando a Groq una vez por documento. Guarda dos CSV e imprime un resumen con el coste estimado y si se cumplen los objetivos de calidad. | Muestra de `ingesta.py`, precios por millón de tokens. | `output/metricas_*.csv` y `output/prueba_modelo_*.csv`. |
+| **Evaluación** (`script/evaluar_metricas.py`) | Procesa una muestra del dataset con la misma tubería que la app, llamando a Groq una vez por documento. Guarda dos CSV e imprime un resumen con el coste estimado y si se cumplen los objetivos de calidad. | Muestra de `ingesta.py`, precios por millón de tokens (fijos en `metricas.py`, o por argumento). | `output/metricas_*.csv` y `output/prueba_modelo_*.csv`. |
 | **Limpieza de la verdad** (`Notebooks/limpieza_datos.ipynb`) | Quita de la verdad original los campos que no se ven en las imágenes de su tipo. Se ejecuta una vez y cada vez que cambia un esquema. | CSV de `data/raw/`, que no se modifica. | CSV de `data/processed/`. |
 | **API de Groq** (externa) | Ejecuta el modelo seleccionado. | Imagen del flujo médico o bloques OCR, perfil, JSON y pregunta del flujo genérico. | Objeto JSON y uso de tokens, o un error HTTP. |
 
@@ -220,7 +220,9 @@ detalle de cada uno está en la tabla siguiente.
 4. Integraciones comprueba que las rutas existen, lee sus valores del JSON y
    redacta la respuesta. Si usa un dato corregido, lo dice e indica lo que
    había extraído el modelo. Si la pregunta es ambigua o falta el dato, pide
-   aclaración. Si la pregunta no trata del documento, la rechaza. El chat no
+   aclaración. Si la pregunta no trata del documento, la rechaza. Si pide un
+   resumen del documento, Groq devuelve la acción `summary` e Integraciones
+   redacta el resumen con el tipo y los campos con valor del JSON. El chat no
    calcula ni deduce valores.
 
 **Campo adicional.** `extraer_campo_adicional()` sí vuelve a enviar la imagen a
@@ -240,14 +242,20 @@ romper el esquema.
    terminar imprime el coste estimado y si se cumplen los objetivos de calidad:
    la clasificación acierta al menos el 95 %, los JSON válidos son al menos el
    90 %, la latencia p95 no pasa de 10 s y el coste extrapolado a las 1000
-   imágenes no pasa de 10 USD (`MAX_DATASET_COST_USD`). Sin precios, el
-   resultado queda «sin comprobar: falta el coste».
-4. La app lee el último reporte con `metricas.load_latest_metrics()` y lo
-   muestra. No vuelve a evaluar.
+   imágenes no pasa de 10 USD (`MAX_DATASET_COST_USD`). El precio por millón
+   de tokens tiene valor por defecto en `metricas.py` (`DEFAULT_INPUT_PRICE`,
+   `DEFAULT_OUTPUT_PRICE`), así que el coste siempre se calcula.
+4. En la evaluación ampliada ([`evaluacion-ampliada`](specs/evaluacion-ampliada.md)),
+   `--integrante` y `--dia` eligen un lote con `ingesta.batch_documents()`, y
+   el script guarda además `resultados/evaluacion/lote_<NN>.csv`, que se
+   versiona. `agregar_evaluacion.py` junta los lotes con
+   `metricas.merge_batches()` en `resultados/evaluacion_agregada.csv`.
+5. La app lee el agregado con `metricas.load_aggregate()` y lo muestra. No
+   vuelve a evaluar.
 
 ## Despliegue con Docker
 
-La app se empaqueta en una imagen (`Dockerfile`) y se arranca con `docker-compose.yml`. El contenedor ejecuta `streamlit run src/app.py` y contiene el código, las dependencias y los modelos de RapidOCR. No contiene el dataset ni los secretos: `data/` y `output/` se montan como volúmenes, y `GROQ_API_KEY` y `GROQ_MODEL` llegan por variables de entorno. El código sigue resolviendo sus rutas con `Path(__file__)`, así que la disposición dentro de la imagen (`/app/src`, `/app/data`) es la del repositorio.
+La app se empaqueta en una imagen (`Dockerfile`) y se arranca con `docker-compose.yml`. El contenedor ejecuta `streamlit run src/app.py` y contiene el código, las dependencias y los modelos de RapidOCR. No contiene el dataset ni los secretos: `data/` y `output/` se montan como volúmenes, y `resultados/` (los lotes de la evaluación ampliada) como volumen de solo lectura; y `GROQ_API_KEY` y `GROQ_MODEL` llegan por variables de entorno. El código sigue resolviendo sus rutas con `Path(__file__)`, así que la disposición dentro de la imagen (`/app/src`, `/app/data`) es la del repositorio.
 
 ## Decisiones que dan forma a la arquitectura
 

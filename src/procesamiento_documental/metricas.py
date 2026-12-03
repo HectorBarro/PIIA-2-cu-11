@@ -1,9 +1,11 @@
-"""Comparación con la referencia depurada y resumen de los reportes de métricas.
+"""Comparación con la referencia, resumen de los reportes de métricas y lotes.
 
-Ni la comparación ni los reportes conservan los valores extraídos o de referencia.
+Ni la comparación, ni los reportes, ni los lotes de la evaluación ampliada
+conservan los valores extraídos o de referencia.
 """
 
 import csv
+import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -188,6 +190,312 @@ def _parse_row(row: dict[str, str]) -> dict:
         if row[field] != "":
             parsed[field] = int(row[field])
     for field in _FLOAT_FIELDS:
+        if row[field] != "":
+            parsed[field] = float(row[field])
+    return parsed
+
+
+# --- Evaluación ampliada: lotes versionados en `resultados/` y su agregado ---
+
+# Objetivos de calidad del modelo. No deciden si se usa: es el único de Groq con
+# visión y modo JSON.
+MIN_CLASSIFICATION_ACCURACY = 0.95
+MIN_VALID_JSON_RATE = 0.90
+MAX_P95_LATENCY_S = 10.0
+MAX_DATASET_COST_USD = 10.0
+DATASET_SIZE = 1000
+# Precio de Groq del modelo de `GROQ_MODEL`, en USD por millón de tokens, consultado
+# el 03-12-2026. Se usa si no se pasa otro con --precio-entrada / --precio-salida.
+DEFAULT_INPUT_PRICE = 0.80
+DEFAULT_OUTPUT_PRICE = 4.00
+
+BATCH_META_FIELDS = ["lote", "integrante", "fecha", "modelo", "prompt_version"]
+BATCH_MODEL_FIELDS = [
+    "classification_latency_s",
+    "extraction_latency_s",
+    "input_tokens",
+    "output_tokens",
+    "attempts",
+]
+# Columnas de un lote y del agregado: sin valores extraídos ni de referencia.
+BATCH_FIELDS = BATCH_META_FIELDS + METRICS_FIELDS + BATCH_MODEL_FIELDS
+BATCH_PREFIX = "lote_"
+_BATCH_INT_FIELDS = ("lote", "integrante", "input_tokens", "output_tokens", "attempts")
+_BATCH_FLOAT_FIELDS = ("classification_latency_s", "extraction_latency_s")
+
+
+@dataclass(frozen=True)
+class ModelTestSummary:
+    """Cifras de la prueba del modelo: acierto, JSON válidos, latencia y tokens."""
+
+    documents: int
+    correct_classifications: int
+    valid_json: int
+    latencies: int
+    mean_latency_s: float | None
+    p95_latency_s: float | None
+    errors_by_stage: dict[str, int]
+    input_tokens: int
+    output_tokens: int
+
+    @property
+    def accuracy(self) -> float:
+        return self.correct_classifications / self.documents if self.documents else 0
+
+    @property
+    def valid_rate(self) -> float:
+        return self.valid_json / self.documents if self.documents else 0
+
+
+@dataclass(frozen=True)
+class AggregateReport:
+    """El CSV agregado de todos los lotes, leído de disco."""
+
+    path: Path
+    rows: list[dict]
+
+    @property
+    def batches(self) -> list[int]:
+        return sorted({row["lote"] for row in self.rows})
+
+    @property
+    def members(self) -> list[int]:
+        return sorted({row["integrante"] for row in self.rows})
+
+    @property
+    def models(self) -> list[str]:
+        return sorted({row["modelo"] for row in self.rows})
+
+    @property
+    def prompt_versions(self) -> list[str]:
+        return sorted({row["prompt_version"] for row in self.rows})
+
+
+def summarize_model_test(rows: list[dict]) -> ModelTestSummary:
+    """Resume filas de la prueba del modelo (columnas de `prueba_modelo_*.csv`).
+
+    La latencia por imagen suma las dos llamadas y solo cuenta las imágenes con
+    las dos llamadas correctas.
+    """
+    latencies = sorted(
+        row["classification_latency_s"] + row["extraction_latency_s"]
+        for row in rows
+        if row["extraction_latency_s"] != ""
+    )
+    return ModelTestSummary(
+        documents=len(rows),
+        correct_classifications=sum(
+            row["predicted_type"] == row["real_type"] for row in rows
+        ),
+        valid_json=sum(row["json_valid"] is True for row in rows),
+        latencies=len(latencies),
+        mean_latency_s=sum(latencies) / len(latencies) if latencies else None,
+        p95_latency_s=percentile_95(latencies),
+        errors_by_stage=dict(
+            Counter(row["error_stage"] for row in rows if row["error_stage"])
+        ),
+        input_tokens=sum(row["input_tokens"] or 0 for row in rows),
+        output_tokens=sum(row["output_tokens"] or 0 for row in rows),
+    )
+
+
+def percentile_95(sorted_values: list[float]) -> float | None:
+    """Percentil 95 por rango más cercano: el menor valor que deja debajo el 95 %."""
+    if not sorted_values:
+        return None
+    return sorted_values[math.ceil(0.95 * len(sorted_values)) - 1]
+
+
+def estimate_dataset_cost(
+    summary: ModelTestSummary, input_price: float, output_price: float
+) -> tuple[float, float]:
+    """Coste en USD de la muestra y extrapolado a las `DATASET_SIZE` imágenes."""
+    # Los tokens de las llamadas que Groq rechaza no se conocen: no entran.
+    cost = (
+        summary.input_tokens * input_price + summary.output_tokens * output_price
+    ) / 1_000_000
+    return cost, cost / summary.documents * DATASET_SIZE
+
+
+def quality_verdict(summary: ModelTestSummary, dataset_cost: float | None) -> str:
+    """Veredicto de los cuatro objetivos; sin coste no pueden darse por cumplidos."""
+    quality_met = (
+        summary.accuracy >= MIN_CLASSIFICATION_ACCURACY
+        and summary.valid_rate >= MIN_VALID_JSON_RATE
+        and summary.p95_latency_s is not None
+        and summary.p95_latency_s <= MAX_P95_LATENCY_S
+    )
+    if not quality_met:
+        return "NO CUMPLIDOS"
+    if dataset_cost is None:
+        return "SIN COMPROBAR: falta el coste"
+    if dataset_cost > MAX_DATASET_COST_USD:
+        return "NO CUMPLIDOS"
+    return "CUMPLIDOS"
+
+
+def metrics_summary_lines(summary: MetricsSummary) -> list[str]:
+    """Texto del resumen de métricas frente a la referencia."""
+    lines = [
+        "Clasificaciones correctas: "
+        f"{summary.correct_classifications}/{summary.classified}",
+        f"Campos correctos: {summary.correct_fields}/{summary.total_fields}",
+        f"Campos ausentes: {summary.missing_fields}; "
+        f"incorrectos: {summary.incorrect_fields}",
+        f"Documentos completos: {summary.complete_documents}/{summary.extracted}",
+        f"JSON inválidos: {summary.invalid_json}; "
+        f"fallos de API: {summary.api_failures}",
+        f"Fallos por tipo: {summary.failures_by_kind}",
+    ]
+    if summary.mean_seconds is not None:
+        lines.append(f"Tiempo medio por documento: {summary.mean_seconds:.2f} s")
+    return lines
+
+
+def model_test_summary_lines(
+    summary: ModelTestSummary,
+    model: str,
+    prompt_version: str,
+    input_price: float | None,
+    output_price: float | None,
+) -> list[str]:
+    """Texto del resumen de la prueba del modelo, con el veredicto al final."""
+    lines = [
+        f"Modelo: {model} · PROMPT_VERSION {prompt_version}",
+        "Acierto en clasificación: "
+        f"{summary.correct_classifications}/{summary.documents} "
+        f"({summary.accuracy:.1%})",
+        f"JSON válidos: {summary.valid_json}/{summary.documents} "
+        f"({summary.valid_rate:.1%})",
+    ]
+    if summary.latencies:
+        lines.append(
+            f"Latencia por imagen ({summary.latencies} con las dos llamadas "
+            f"correctas): media {summary.mean_latency_s:.2f} s, "
+            f"p95 {summary.p95_latency_s:.2f} s"
+        )
+    else:
+        lines.append("Latencia por imagen: sin imágenes con las dos llamadas correctas")
+    stages = ", ".join(
+        f"{stage}: {count}" for stage, count in sorted(summary.errors_by_stage.items())
+    )
+    lines.append(f"Errores por etapa: {stages or 'ninguno'}")
+    dataset_cost = None
+    if input_price is None or output_price is None:
+        lines.append(
+            "Coste estimado: sin calcular (pasa --precio-entrada y --precio-salida)"
+        )
+    else:
+        cost, dataset_cost = estimate_dataset_cost(summary, input_price, output_price)
+        lines.append(
+            f"Coste estimado: {cost:.4f} USD la muestra, "
+            f"{dataset_cost:.2f} USD las {DATASET_SIZE} imágenes"
+        )
+    lines.append(f"Objetivos de calidad: {quality_verdict(summary, dataset_cost)}")
+    return lines
+
+
+def batch_row(
+    metrics: dict,
+    model_test: dict,
+    *,
+    batch: int,
+    member: int,
+    date: str,
+    model: str,
+    prompt_version: str,
+) -> dict:
+    """Fila de un lote a partir de las dos filas de `evaluate_document()`."""
+    row = {
+        "lote": batch,
+        "integrante": member,
+        "fecha": date,
+        "modelo": model,
+        "prompt_version": prompt_version,
+    }
+    row.update((field, metrics[field]) for field in METRICS_FIELDS)
+    row.update((field, model_test[field]) for field in BATCH_MODEL_FIELDS)
+    return row
+
+
+def model_test_view(row: dict) -> dict:
+    """Una fila de lote con las columnas que espera `summarize_model_test()`."""
+    return {
+        "real_type": row["tipo_real"],
+        "predicted_type": row["tipo_predicho"],
+        "json_valid": row["json_valido"] is True,
+        "error_stage": row["etapa_error"],
+        "classification_latency_s": row["classification_latency_s"],
+        "extraction_latency_s": row["extraction_latency_s"],
+        "input_tokens": row["input_tokens"],
+        "output_tokens": row["output_tokens"],
+    }
+
+
+def write_batch(path: Path, rows: list[dict]) -> None:
+    """Escribe un lote o el agregado con las columnas `BATCH_FIELDS`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=BATCH_FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def load_batch(path: Path) -> list[dict]:
+    """Lee un lote o el agregado con los tipos con que se escribió.
+
+    Lanza `ValueError` si su cabecera no es `BATCH_FIELDS`.
+    """
+    with Path(path).open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != BATCH_FIELDS:
+            raise ValueError(
+                f"{Path(path).name} no tiene las columnas de un lote de evaluación."
+            )
+        return [_parse_batch_row(row) for row in reader]
+
+
+def merge_batches(batch_dir: Path) -> list[dict]:
+    """Junta todos los `lote_*.csv` de `batch_dir`, ordenados por lote y documento.
+
+    Lanza `ValueError` si un documento aparece en dos lotes o si los lotes se
+    midieron con más de un modelo o `PROMPT_VERSION`: no serían comparables.
+    """
+    rows = []
+    seen: dict[str, int] = {}
+    for path in sorted(Path(batch_dir).glob(f"{BATCH_PREFIX}*.csv")):
+        for row in load_batch(path):
+            document = row["documento"]
+            if document in seen:
+                raise ValueError(
+                    f"{document} aparece en los lotes {seen[document]} y {row['lote']}."
+                )
+            seen[document] = row["lote"]
+            rows.append(row)
+    setups = sorted({(row["modelo"], row["prompt_version"]) for row in rows})
+    if len(setups) > 1:
+        found = "; ".join(f"{model} con PROMPT_VERSION {v}" for model, v in setups)
+        raise ValueError(f"Los lotes no son comparables: se midieron con {found}.")
+    return sorted(rows, key=lambda row: (row["lote"], row["documento"]))
+
+
+def load_aggregate(path: Path) -> AggregateReport | None:
+    """Lee el CSV agregado. Devuelve `None` si no existe.
+
+    Lanza `ValueError` si su cabecera no es `BATCH_FIELDS`.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return None
+    return AggregateReport(path=path, rows=load_batch(path))
+
+
+def _parse_batch_row(row: dict[str, str]) -> dict:
+    parsed = _parse_row(row)
+    for field in _BATCH_INT_FIELDS:
+        if row[field] != "":
+            parsed[field] = int(row[field])
+    for field in _BATCH_FLOAT_FIELDS:
         if row[field] != "":
             parsed[field] = float(row[field])
     return parsed

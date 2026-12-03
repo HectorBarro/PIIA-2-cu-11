@@ -2,7 +2,6 @@
 
 import io
 import json
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -21,7 +20,7 @@ from procesamiento_documental.mensajes import (
     STAGE_QUESTION,
     model_error_message,
 )
-from procesamiento_documental.metricas import METRICS_FIELDS, MetricsReport
+from procesamiento_documental.metricas import BATCH_FIELDS, AggregateReport
 from procesamiento_documental.perfiles import (
     DocumentProfile,
     ProfileField,
@@ -781,10 +780,15 @@ def _report_tab(app):
     return app.tabs[2]
 
 
-def test_report_tab_shows_latest_evaluation(app, monkeypatch, tmp_path):
+def test_report_tab_shows_aggregated_evaluation(app, monkeypatch, tmp_path):
     rows = [
         {
-            **dict.fromkeys(METRICS_FIELDS, ""),
+            **dict.fromkeys(BATCH_FIELDS, ""),
+            "lote": 1,
+            "integrante": 1,
+            "fecha": "2026-12-04",
+            "modelo": "modelo-de-prueba",
+            "prompt_version": "1.3",
             "documento": "bill_1.jpg",
             "tipo_real": "bill",
             "tipo_predicho": "bill",
@@ -796,29 +800,35 @@ def test_report_tab_shows_latest_evaluation(app, monkeypatch, tmp_path):
             "campos_incorrectos": 0,
             "documento_correcto": True,
             "tiempo_s": 1.5,
+            "classification_latency_s": 0.5,
+            "extraction_latency_s": 1.0,
+            "input_tokens": 100,
+            "output_tokens": 10,
+            "attempts": 2,
         }
     ]
-    report = MetricsReport(
-        path=tmp_path / "metricas_20261112-090000-000000.csv",
-        created_at=datetime(2026, 11, 12, 9, 0),
-        rows=rows,
-    )
+    report = AggregateReport(path=tmp_path / "evaluacion_agregada.csv", rows=rows)
     monkeypatch.setattr(
-        "procesamiento_documental.metricas.load_latest_metrics", lambda _dir: report
+        "procesamiento_documental.metricas.load_aggregate", lambda _path: report
     )
 
     app.run()
 
     assert not app.exception
     tab = _report_tab(app)
-    assert any("Última evaluación" in item.value for item in tab.markdown)
+    assert any("Evaluación agregada" in item.value for item in tab.markdown)
     assert any("Resumen por categoría" in item.value for item in tab.markdown)
     assert any(
         metric.label == "Acierto de clasificación" and metric.value == "1/1 (100.0%)"
         for metric in tab.metric
     )
     assert any(
-        "metricas_20261112-090000-000000.csv" in item.value for item in tab.caption
+        metric.label == "Latencia p95" and metric.value == "1.50 s"
+        for metric in tab.metric
+    )
+    assert any(
+        "evaluacion_agregada.csv" in item.value and "1 lotes" in item.value
+        for item in tab.caption
     )
     assert any(
         list(frame.value["documento"]) == ["bill_1.jpg"]
@@ -827,30 +837,32 @@ def test_report_tab_shows_latest_evaluation(app, monkeypatch, tmp_path):
     )
 
 
-def test_report_tab_without_evaluation_shows_command(app, monkeypatch):
+def test_report_tab_without_evaluation_shows_commands(app, monkeypatch):
     monkeypatch.setattr(
-        "procesamiento_documental.metricas.load_latest_metrics", lambda _dir: None
+        "procesamiento_documental.metricas.load_aggregate", lambda _path: None
     )
 
     app.run()
 
     assert not app.exception
     assert any(
-        "python script/evaluar_metricas.py" in item.value
+        "python script/agregar_evaluacion.py" in item.value
         for item in _report_tab(app).info
     )
 
 
 def test_report_tab_survives_an_unreadable_evaluation(app, monkeypatch):
-    def broken(_dir):
-        raise ValueError("metricas_x.csv no tiene las columnas")
+    def broken(_path):
+        raise ValueError("evaluacion_agregada.csv no tiene las columnas")
 
-    monkeypatch.setattr("procesamiento_documental.metricas.load_latest_metrics", broken)
+    monkeypatch.setattr("procesamiento_documental.metricas.load_aggregate", broken)
 
     app.run()
 
     assert not app.exception
-    assert any("metricas_x.csv" in item.value for item in _report_tab(app).error)
+    assert any(
+        "evaluacion_agregada.csv" in item.value for item in _report_tab(app).error
+    )
 
 
 def _processed_app(app):
