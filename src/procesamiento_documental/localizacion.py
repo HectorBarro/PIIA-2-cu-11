@@ -1,7 +1,9 @@
 """Reconocimiento local de texto y localización de evidencias en imágenes."""
 
+import contextlib
 import io
 import re
+import threading
 import unicodedata
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -33,9 +35,27 @@ class ErrorOCR(RuntimeError):
     """Error legible al leer texto o dibujar sus evidencias."""
 
 
+# El motor se carga una sola vez aunque lo pidan a la vez la precarga y un documento.
+_engine_lock = threading.Lock()
+
+
 @lru_cache(maxsize=1)
-def _ocr_engine() -> RapidOCR:
+def _load_ocr_engine() -> RapidOCR:
     return RapidOCR()
+
+
+def _ocr_engine() -> RapidOCR:
+    with _engine_lock:
+        return _load_ocr_engine()
+
+
+def warm_up_ocr() -> None:
+    """Carga el motor OCR para que el primer documento no espere a que se cargue.
+
+    Si falla, no lanza: el error se muestra cuando se procese un documento.
+    """
+    with contextlib.suppress(ImportError, OSError, RuntimeError, ValueError):
+        _ocr_engine()
 
 
 def recognize_image(image_bytes: bytes, *, page_number: int = 1) -> list[OCRLine]:
