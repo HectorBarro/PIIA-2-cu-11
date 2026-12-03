@@ -287,6 +287,11 @@ _MISSING_ANSWER = (
 _OUT_OF_SCOPE_ANSWER = (
     "Solo puedo responder preguntas relacionadas con el documento cargado."
 )
+# Límites del resumen del documento: lo que no cabe queda en las evidencias.
+_SUMMARY_MAX_FIELDS = 12
+_SUMMARY_MAX_EMPTY = 6
+_SUMMARY_MAX_LIST = 5
+_SUMMARY_MAX_TEXT = 120
 
 
 @lru_cache(maxsize=1)
@@ -798,7 +803,7 @@ def _validate_question_response(
 
     if (
         not isinstance(action, str)
-        or action not in {"lookup", "clarify", "out_of_scope"}
+        or action not in {"lookup", "clarify", "summary", "out_of_scope"}
         or not isinstance(raw_fields, list)
     ):
         raise ErrorProcesamiento(
@@ -812,6 +817,10 @@ def _validate_question_response(
             "answer": _OUT_OF_SCOPE_ANSWER,
             "evidence": [],
         }
+    if action == "summary":
+        # El resumen se redacta aquí con los valores del JSON; las rutas que
+        # haya podido añadir el modelo se ignoran.
+        return _summary_response(context, changes)
 
     evidence: list[EvidenciaPregunta] = []
     unresolved_fields: list[tuple[str, str]] = []
@@ -895,6 +904,101 @@ def _validate_question_response(
         "answer": _format_answer(evidence, conversational=not legacy_response),
         "evidence": evidence,
     }
+
+
+def _summary_response(
+    context: dict[str, object], changes: list[EntityChange]
+) -> ResultadoPregunta:
+    """Resumen del documento: su tipo y los campos con valor, leídos del JSON.
+
+    Cada campo con valor es una evidencia, también los que no caben en el texto.
+    Las listas se resumen por su número de elementos y los campos vacíos se
+    nombran al final.
+    """
+    fields: list[tuple[str, str, object]] = [
+        ("entities", path, value)
+        for path, value in _summary_fields(context.get("entities", {}))
+    ]
+    additional_fields = context.get("additional_fields")
+    if isinstance(additional_fields, dict):
+        fields += [
+            ("additional_fields", name, value)
+            for name, value in additional_fields.items()
+        ]
+
+    evidence: list[EvidenciaPregunta] = []
+    empty_paths: list[str] = []
+    related: list[EntityChange] = []
+    for source, field, value in fields:
+        field_changes = _related_changes(changes, _change_path(source, field))
+        related += field_changes
+        if _is_empty(value):
+            empty_paths.append(_field_path(source, field))
+            continue
+        item: EvidenciaPregunta = {"source": source, "field": field, "value": value}
+        if field_changes:
+            item["changes"] = field_changes
+        evidence.append(item)
+
+    document = f"`{context['document_type']}`"
+    if isinstance(context.get("profile_name"), str):
+        document = f"**{context['profile_name']}** ({document})"
+    if not evidence:
+        paragraphs = [f"Es un documento de tipo {document}, sin datos extraídos."]
+    else:
+        lines = [
+            f"- `{_field_path(item['source'], item['field'])}`: "
+            f"{_summary_value(item['value'])}"
+            for item in evidence[:_SUMMARY_MAX_FIELDS]
+        ]
+        hidden = len(evidence) - _SUMMARY_MAX_FIELDS
+        if hidden > 0:
+            lines.append(f"- … y {hidden} campos más, todos en «Referencias».")
+        paragraphs = [
+            f"Es un documento de tipo {document}. Sus datos principales son:",
+            "\n".join(lines),
+        ]
+    if empty_paths:
+        listed = ", ".join(f"`{path}`" for path in empty_paths[:_SUMMARY_MAX_EMPTY])
+        hidden = len(empty_paths) - _SUMMARY_MAX_EMPTY
+        more = f" y {hidden} más" if hidden > 0 else ""
+        paragraphs.append(f"Sin dato: {listed}{more}.")
+    corrections = _corrections_text(related).strip()
+    if corrections:
+        paragraphs.append(corrections)
+    return {
+        "status": "answered",
+        "answer": "\n\n".join(paragraphs),
+        "evidence": evidence,
+    }
+
+
+def _summary_fields(value: object, prefix: str = "") -> list[tuple[str, object]]:
+    """Rutas y valores de las entidades, entrando en los objetos pero no en listas."""
+    if not isinstance(value, dict):
+        return []
+    fields: list[tuple[str, object]] = []
+    for key, item in value.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(item, dict) and item:
+            fields += _summary_fields(item, path)
+        else:
+            fields.append((path, item))
+    return fields
+
+
+def _summary_value(value: object) -> str:
+    """Valor de un campo tal como se muestra en el resumen."""
+    if isinstance(value, list):
+        if len(value) <= _SUMMARY_MAX_LIST and all(
+            isinstance(item, str | int | float | bool) for item in value
+        ):
+            return ", ".join(_format_value(item) for item in value)
+        return "1 elemento" if len(value) == 1 else f"{len(value)} elementos"
+    text = _format_value(value)
+    if len(text) > _SUMMARY_MAX_TEXT:
+        return f"{text[: _SUMMARY_MAX_TEXT - 1]}…"
+    return text
 
 
 def _clarification_answer(fields: list[tuple[str, str]]) -> str:

@@ -59,7 +59,7 @@ def test_question_request_uses_json_context_without_image():
     assert "What hospital?" in messages[1]["content"]
     assert "data:image" not in messages[1]["content"]
     assert schema == QUESTION_RESPONSE_SCHEMA
-    assert '"action": "lookup|clarify|out_of_scope"' in messages[0]["content"]
+    assert '"action": "lookup|clarify|summary|out_of_scope"' in messages[0]["content"]
 
 
 def test_question_request_uses_semantically_matching_additional_fields():

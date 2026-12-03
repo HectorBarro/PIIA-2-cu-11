@@ -220,7 +220,9 @@ detalle de cada uno está en la tabla siguiente.
 4. Integraciones comprueba que las rutas existen, lee sus valores del JSON y
    redacta la respuesta. Si usa un dato corregido, lo dice e indica lo que
    había extraído el modelo. Si la pregunta es ambigua o falta el dato, pide
-   aclaración. Si la pregunta no trata del documento, la rechaza. El chat no
+   aclaración. Si la pregunta no trata del documento, la rechaza. Si pide un
+   resumen del documento, Groq devuelve la acción `summary` e Integraciones
+   redacta el resumen con el tipo y los campos con valor del JSON. El chat no
    calcula ni deduce valores.
 
 **Campo adicional.** `extraer_campo_adicional()` sí vuelve a enviar la imagen a

@@ -97,6 +97,9 @@ document's profile or category.
 If the question has multiple plausible meanings, use action "clarify" and return \
 only existing, relevant paths as suggestions. If no field can be matched, use \
 "clarify" with an empty fields array. Never invent a path.
+If the question asks for an overview of the whole document rather than a specific \
+value, such as "what can you tell me about this document?" or "summarize it", \
+use action "summary" with an empty fields array.
 If the question is unrelated to the document, use action "out_of_scope".
 Use conversation history only to resolve references such as "that date"; all \
 selected paths must still exist in the current JSON.
@@ -187,7 +190,7 @@ QUESTION_RESPONSE_SCHEMA: Final = {
     "properties": {
         "action": {
             "type": "string",
-            "enum": ["lookup", "clarify", "out_of_scope"],
+            "enum": ["lookup", "clarify", "summary", "out_of_scope"],
         },
         "fields": {
             "type": "array",
@@ -221,7 +224,7 @@ BATCH_QUESTION_RESPONSE_SCHEMA: Final = {
                     "id": {"type": "string"},
                     "action": {
                         "type": "string",
-                        "enum": ["lookup", "clarify", "out_of_scope"],
+                        "enum": ["lookup", "clarify", "summary", "out_of_scope"],
                     },
                     "fields": QUESTION_RESPONSE_SCHEMA["properties"]["fields"],
                 },
@@ -265,7 +268,7 @@ def schema_skeleton(schema: dict) -> object:
     Los objetos conservan todas sus claves y el orden; una lista se muestra con un
     único elemento de ejemplo; un valor simple se sustituye por sus tipos, por
     ejemplo `"string|null"`, o `"YYYY-MM-DD|null"` si es una fecha, y un `enum` por
-    sus valores permitidos, por ejemplo `"lookup|clarify|out_of_scope"`.
+    sus valores permitidos, por ejemplo `"lookup|clarify|summary|out_of_scope"`.
     """
     if "enum" in schema:
         return "|".join(

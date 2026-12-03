@@ -9,7 +9,7 @@ state: Aceptado
 Las preguntas en lenguaje natural sobre un documento no se responden con texto generado por el modelo. `integraciones.responder_pregunta()` envía a Groq el JSON del documento, la pregunta y los 10 últimos mensajes del chat, **sin la imagen**. Groq devuelve un plan con este esquema (`QUESTION_RESPONSE_SCHEMA` en `prompts.py`):
 
 ```json
-{"action": "lookup | clarify | out_of_scope",
+{"action": "lookup | clarify | summary | out_of_scope",
  "fields": [{"source": "entities | additional_fields | metadata", "field": "patient.name"}]}
 ```
 
@@ -18,6 +18,7 @@ Después, el código:
 1. Comprueba que cada ruta existe en el JSON y lee su valor.
 2. Redacta la respuesta con esos valores y los muestra como evidencia.
 3. Si una ruta no existe o no tiene valor, pide una aclaración. Si un nombre corto encaja con varias rutas, las propone. Si la pregunta no trata del documento, la rechaza.
+4. Si la pregunta pide una visión general del documento («¿qué me puedes contar sobre este documento?»), Groq responde con la acción `summary` y sin rutas. El código redacta entonces un resumen con el tipo de documento y los campos con valor del JSON; las listas se resumen por su número de elementos y los campos vacíos se nombran al final. Todos los campos del resumen se devuelven como evidencias, también los que no caben en el texto.
 
 El JSON consultado es el último que una persona ha validado o, si no hay ninguno, el del modelo. Cuando la respuesta usa un dato corregido, `revision.entity_changes()` lo detecta y la respuesta lo dice, con el valor que había extraído el modelo. Esos cambios no se envían a Groq.
 
@@ -35,6 +36,7 @@ El campo adicional (pedir un dato que no está en el esquema) es la excepción: 
 - **Visual QA: enviar la imagen y la pregunta, y mostrar la respuesta del modelo.** Rechazada: el modelo podría contestar con un valor distinto del de la tabla, ignoraría las correcciones de la persona y cada pregunta gastaría los tokens de una imagen.
 - **Enviar el JSON y dejar que el modelo responda con texto libre.** Rechazada: el modelo podría reformular, calcular o inventar valores, y no habría forma de comprobar la respuesta.
 - **Que el modelo devuelva la respuesta y sus evidencias** (`status: answered` con los valores). Era el formato anterior; el código aún lo acepta por compatibilidad. Rechazada como diseño: los valores los seguía escribiendo el modelo, y había que contrastarlos igualmente con el JSON. Pedir solo rutas hace imposible que el valor mostrado no esté en el documento.
+- **Que el modelo redacte el resumen del documento en texto libre.** Rechazada por las mismas razones que el texto libre en general: un resumen redactado por el modelo podría reformular o inventar valores. La acción `summary` (añadida el 03-12-2026) deja al modelo solo la tarea de reconocer que la pregunta pide un resumen; el texto lo escribe el código con los valores del JSON. Antes, esa pregunta acababa en un `lookup` sobre campos elegidos al azar y, si estaban vacíos, en un «Ese dato no aparece» que no respondía a lo que se había preguntado.
 - **Buscar sin modelo, por palabras clave.** Rechazada: las preguntas llegan en castellano y con sinónimos («¿de cuánto es la factura?»), y las claves del JSON están en inglés (`financials.total_charges`). Traducir la pregunta a una ruta es justo lo que el modelo hace bien.
 
 ## Referencias
@@ -52,5 +54,7 @@ Your task is to translate the question into exact JSON field paths; do not answe
 the question or return field values.
 If the question has multiple plausible meanings, use action "clarify" [...]
 Never invent a path.
+If the question asks for an overview of the whole document [...]
+use action "summary" with an empty fields array.
 If the question is unrelated to the document, use action "out_of_scope".
 ```
