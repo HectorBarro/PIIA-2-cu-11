@@ -113,6 +113,54 @@ def sample_documents(
     return sample
 
 
+def batch_number(member: int, day: int, members: int = 3) -> int:
+    """Lote que corresponde a un integrante (desde 1) en un día (desde 1).
+
+    El día 1 reparte los lotes 1 a `members`, el día 2 los siguientes, y así: dos
+    combinaciones distintas nunca dan el mismo lote.
+    """
+    if not 1 <= member <= members:
+        raise ValueError(f"El integrante debe estar entre 1 y {members}.")
+    if day < 1:
+        raise ValueError("El día debe ser 1 o mayor.")
+    return (day - 1) * members + member
+
+
+def batch_documents(
+    documents: list[Document],
+    batch: int,
+    per_type: int,
+    *,
+    seed: int,
+    take: int | None = None,
+) -> list[Document]:
+    """Lote `batch` (desde 1): `per_type` documentos de cada tipo, sin repetir.
+
+    Cada tipo se baraja una vez con `seed`, y el lote `k` toma el tramo `k` de
+    `per_type` documentos, así que dos lotes nunca comparten documentos. Con `take`
+    se usan solo los `take` primeros de cada tipo del lote, para pruebas cortas.
+    Lanza `ValueError` si el lote no cabe en el dataset.
+    """
+    if batch < 1:
+        raise ValueError("El lote debe ser 1 o mayor.")
+    take = per_type if take is None else take
+    if not 1 <= take <= per_type:
+        raise ValueError(f"Solo se pueden usar entre 1 y {per_type} por tipo.")
+    rng = random.Random(seed)
+    start = (batch - 1) * per_type
+    sample = []
+    for document_type in DOCUMENT_TYPES:
+        candidates = [doc for doc in documents if doc.document_type == document_type]
+        if start + per_type > len(candidates):
+            raise ValueError(
+                f"El lote {batch} no cabe: solo hay {len(candidates)} documentos "
+                f"de tipo {document_type}."
+            )
+        rng.shuffle(candidates)
+        sample.extend(candidates[start : start + take])
+    return sample
+
+
 def is_jpeg(image: bytes) -> bool:
     """Dice si el contenido es un JPEG, por su firma y no por la extensión."""
     return image.startswith(JPEG_SIGNATURE)

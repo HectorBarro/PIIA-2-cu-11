@@ -61,7 +61,12 @@ from procesamiento_documental.mensajes import (
     UserMessage,
     model_error_message,
 )
-from procesamiento_documental.metricas import load_latest_metrics, summarize_metrics
+from procesamiento_documental.metricas import (
+    load_aggregate,
+    model_test_view,
+    summarize_metrics,
+    summarize_model_test,
+)
 from procesamiento_documental.perfiles import (
     DocumentProfile,
     ProfileError,
@@ -86,8 +91,9 @@ from procesamiento_documental.tablas_perfil import (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_DIR = PROJECT_ROOT / "output"
-EVALUATION_COMMAND = "python script/evaluar_metricas.py"
+AGGREGATE_PATH = PROJECT_ROOT / "resultados" / "evaluacion_agregada.csv"
+EVALUATION_COMMAND = "python script/evaluar_metricas.py --integrante N --dia N"
+AGGREGATION_COMMAND = "python script/agregar_evaluacion.py"
 # Opción del selector que elige el perfil guardado que encaja con el documento.
 AUTO_PROFILE = "__auto__"
 
@@ -699,25 +705,29 @@ def _ratio(numerator: int, denominator: int) -> str:
     return f"{numerator}/{denominator} ({numerator / denominator:.1%})"
 
 
-def _show_latest_evaluation() -> None:
-    """Muestra el último `metricas_*.csv` de `output/`, sin llamar a Groq."""
-    st.markdown("#### Última evaluación")
+def _show_aggregated_evaluation() -> None:
+    """Muestra el agregado de los lotes de `resultados/`, sin llamar a Groq."""
+    st.markdown("#### Evaluación agregada")
     try:
-        report = load_latest_metrics(OUTPUT_DIR)
+        report = load_aggregate(AGGREGATE_PATH)
     except ValueError as error:
         st.error(str(error))
         return
     if report is None:
         st.info(
-            "Todavía no hay ninguna evaluación guardada. Ejecútala desde la raíz "
-            f"del proyecto con `{EVALUATION_COMMAND}`."
+            "Todavía no hay ninguna evaluación agregada. Cada integrante evalúa su "
+            f"lote con `{EVALUATION_COMMAND}` y después se juntan con "
+            f"`{AGGREGATION_COMMAND}`."
         )
         return
 
     summary = summarize_metrics(report.rows)
+    model_test = summarize_model_test([model_test_view(row) for row in report.rows])
     st.caption(
-        f"{report.created_at:%d-%m-%Y %H:%M} · `{report.path.name}` · "
-        f"{summary.documents} documentos"
+        f"`{report.path.name}` · {summary.documents} documentos · "
+        f"{len(report.batches)} lotes · {len(report.members)} integrantes · "
+        f"{', '.join(report.models)} · PROMPT_VERSION "
+        f"{', '.join(report.prompt_versions)}"
     )
     columns = st.columns(3)
     columns[0].metric(
@@ -731,12 +741,20 @@ def _show_latest_evaluation() -> None:
         "Documentos completos",
         _ratio(summary.complete_documents, summary.extracted),
     )
-    columns = st.columns(3)
+    columns = st.columns(4)
     columns[0].metric("JSON inválidos", summary.invalid_json)
     columns[1].metric("Fallos de API", summary.api_failures)
     columns[2].metric(
         "Tiempo medio",
         f"{summary.mean_seconds:.2f} s" if summary.mean_seconds is not None else "—",
+    )
+    columns[3].metric(
+        "Latencia p95",
+        (
+            f"{model_test.p95_latency_s:.2f} s"
+            if model_test.p95_latency_s is not None
+            else "—"
+        ),
     )
     if summary.failures_by_kind:
         failures = ", ".join(
@@ -1804,4 +1822,4 @@ with report_tab:
             mime="text/csv",
         )
 
-    _show_latest_evaluation()
+    _show_aggregated_evaluation()

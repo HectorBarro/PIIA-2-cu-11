@@ -14,4 +14,6 @@ services:
       # Dataset y perfiles guardados (data/profiles/): persisten fuera del contenedor.
       - ./data:/app/data
       - ./output:/app/output
+      # Lotes y agregado de la evaluación ampliada, versionados en el repo.
+      - ./resultados:/app/resultados:ro
     restart: unless-stopped

@@ -2,7 +2,8 @@
 
 Desde la raíz del repositorio:
     python script/evaluar_metricas.py [--per-type N]
-        [--precio-entrada <USD/M> --precio-salida <USD/M>]
+        [--integrante {1,2,3} --dia N]
+        [--precio-entrada <USD/M>] [--precio-salida <USD/M>]
 
 Procesa 12 facturas y 12 informes de alta (semilla 42; `--per-type` cambia el número
 de cada tipo) llamando a Groq una sola vez por documento, y con ese mismo resultado
@@ -13,16 +14,21 @@ escribe dos CSV en `output/`:
 - `metricas_<AAAAMMDD-HHMMSS-ffffff>.csv`: conteos de campos frente a la verdad de
   referencia, sin guardar los valores.
 
+Con `--integrante` y `--dia` (evaluación ampliada) procesa el lote que les toca
+(día 1: lotes 1 a 3; día 2: 4 a 6...), 12 documentos de cada tipo que no comparte
+ningún otro lote, y además lo guarda en `resultados/evaluacion/lote_<NN>.csv`,
+que se sube al repositorio. Si ese fichero ya existe, solo procesa los documentos
+que faltan o que fallaron por la API (un 429, por ejemplo).
+`script/agregar_evaluacion.py` junta todos los lotes.
+
 Al terminar imprime el resumen de las métricas, el de la prueba y si se cumplen
-los objetivos. Los precios de Groq, en USD por millón de tokens, son opcionales:
-sin ellos no se calcula el coste, y los objetivos quedan sin comprobar si los
-demás se cumplen.
+los objetivos. El coste se calcula con el precio de Groq en USD por millón de
+tokens: por defecto, `DEFAULT_INPUT_PRICE` y `DEFAULT_OUTPUT_PRICE` de
+`metricas.py`; `--precio-entrada` y `--precio-salida` lo cambian.
 """
 
 import argparse
 import csv
-import math
-from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -33,32 +39,38 @@ from dotenv import load_dotenv
 from procesamiento_documental.cliente import ModelClient
 from procesamiento_documental.ingesta import (
     Document,
+    batch_documents,
+    batch_number,
     image_to_data_url,
     load_dataset,
     sample_documents,
 )
 from procesamiento_documental.metricas import (
+    BATCH_PREFIX,
+    DEFAULT_INPUT_PRICE,
+    DEFAULT_OUTPUT_PRICE,
     METRICS_FIELDS,
+    batch_row,
     compare_extraction,
+    load_batch,
+    metrics_summary_lines,
+    model_test_summary_lines,
+    model_test_view,
     summarize_metrics,
+    summarize_model_test,
+    write_batch,
 )
 from procesamiento_documental.pipeline import DocumentResult, process_document
 from procesamiento_documental.prompts import PROMPT_VERSION
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "output"
+BATCH_DIR = PROJECT_ROOT / "resultados" / "evaluacion"
 
 PER_TYPE = 12
 SEED = 42
-DATASET_SIZE = 1000
+MEMBERS = 3
 STAGE_SCRIPT = "script"
-
-# Objetivos de calidad del modelo. No deciden si se usa: es el único de Groq con
-# visión y modo JSON.
-MIN_CLASSIFICATION_ACCURACY = 0.95
-MIN_VALID_JSON_RATE = 0.90
-MAX_P95_LATENCY_S = 10.0
-MAX_DATASET_COST_USD = 10.0
 
 COLUMNS = [
     "filename",
@@ -201,7 +213,25 @@ def main(argv: list[str] | None = None) -> None:
     except RuntimeError as error:
         raise SystemExit(str(error)) from error
 
-    sample = sample_documents(load_dataset(), per_type=args.per_type, seed=SEED)
+    dataset = load_dataset()
+    batch = None
+    if args.integrante is None:
+        sample = sample_documents(dataset, per_type=args.per_type, seed=SEED)
+    else:
+        batch = batch_number(args.integrante, args.dia, MEMBERS)
+        try:
+            sample = batch_documents(
+                dataset, batch, PER_TYPE, seed=SEED, take=args.per_type
+            )
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+        batch_path = BATCH_DIR / f"{BATCH_PREFIX}{batch:02d}.csv"
+        done = _finished_rows(batch_path, client.model)
+        print(
+            f"Integrante {args.integrante}, día {args.dia}: lote {batch} "
+            f"({len(done)} documentos ya hechos)"
+        )
+
     OUTPUT_DIR.mkdir(exist_ok=True)
     started_at = datetime.now()
     metrics_path = OUTPUT_DIR / f"metricas_{started_at:%Y%m%d-%H%M%S-%f}.csv"
@@ -217,6 +247,9 @@ def main(argv: list[str] | None = None) -> None:
         metrics_writer.writeheader()
         model_test_writer.writeheader()
         for position, document in enumerate(sample, start=1):
+            if batch is not None and document.filename in done:
+                print(f"[{position}/{len(sample)}] {document.filename}: ya hecho")
+                continue
             rows = evaluate_document(client, document)
             metrics_writer.writerow(rows.metrics)
             model_test_writer.writerow(rows.model_test)
@@ -224,11 +257,27 @@ def main(argv: list[str] | None = None) -> None:
             model_test_file.flush()
             metrics_rows.append(rows.metrics)
             model_test_rows.append(rows.model_test)
+            if batch is not None:
+                done[document.filename] = batch_row(
+                    rows.metrics,
+                    rows.model_test,
+                    batch=batch,
+                    member=args.integrante,
+                    date=f"{datetime.now():%Y-%m-%d}",
+                    model=client.model,
+                    prompt_version=PROMPT_VERSION,
+                )
+                # Se reescribe tras cada documento: un corte no pierde lo hecho.
+                write_batch(batch_path, _in_sample_order(sample, done))
             status = rows.model_test["error_stage"] or (
                 "ok" if rows.model_test["json_valid"] else "no válido"
             )
             print(f"[{position}/{len(sample)}] {document.filename}: {status}")
 
+    if batch is not None:
+        # El resumen es el del lote completo, incluidas las filas de otros días.
+        metrics_rows = _in_sample_order(sample, done)
+        model_test_rows = [model_test_view(row) for row in metrics_rows]
     print("\n== Métricas frente a la referencia ==")
     _print_metrics_summary(metrics_rows)
     print("\n== Prueba del modelo ==")
@@ -237,6 +286,33 @@ def main(argv: list[str] | None = None) -> None:
     )
     print(f"\nResultados: {metrics_path.relative_to(PROJECT_ROOT)}")
     print(f"            {model_test_path.relative_to(PROJECT_ROOT)}")
+    if batch is not None:
+        print(f"            {batch_path.relative_to(PROJECT_ROOT)} (súbelo al repo)")
+
+
+def _finished_rows(batch_path: Path, model: str) -> dict[str, dict]:
+    """Filas ya hechas de un lote, por documento; las que fallaron se repiten.
+
+    Termina el script si el lote se midió con otro modelo u otra `PROMPT_VERSION`.
+    """
+    if not batch_path.is_file():
+        return {}
+    try:
+        rows = load_batch(batch_path)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+    for row in rows:
+        if (row["modelo"], row["prompt_version"]) != (model, PROMPT_VERSION):
+            raise SystemExit(
+                f"{batch_path.name} se midió con {row['modelo']} y PROMPT_VERSION "
+                f"{row['prompt_version']}, no con {model} y {PROMPT_VERSION}. "
+                "No se mezclan mediciones distintas."
+            )
+    return {row["documento"]: row for row in rows if not row["etapa_error"]}
+
+
+def _in_sample_order(sample: list[Document], rows: dict[str, dict]) -> list[dict]:
+    return [rows[doc.filename] for doc in sample if doc.filename in rows]
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -248,18 +324,37 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help=f"documentos de cada tipo (por defecto, {PER_TYPE})",
     )
     parser.add_argument(
+        "--integrante",
+        type=int,
+        choices=range(1, MEMBERS + 1),
+        help="quién ejecuta la evaluación ampliada (1, 2 o 3; con --dia)",
+    )
+    parser.add_argument(
+        "--dia",
+        type=_positive_int,
+        help="día de la evaluación ampliada, desde 1 (con --integrante)",
+    )
+    parser.add_argument(
         "--precio-entrada",
         type=float,
-        help="USD por millón de tokens de entrada (opcional, con --precio-salida)",
+        default=DEFAULT_INPUT_PRICE,
+        help=(
+            f"USD por millón de tokens de entrada (por defecto, {DEFAULT_INPUT_PRICE})"
+        ),
     )
     parser.add_argument(
         "--precio-salida",
         type=float,
-        help="USD por millón de tokens de salida (opcional, con --precio-entrada)",
+        default=DEFAULT_OUTPUT_PRICE,
+        help=(
+            f"USD por millón de tokens de salida (por defecto, {DEFAULT_OUTPUT_PRICE})"
+        ),
     )
     args = parser.parse_args(argv)
-    if (args.precio_entrada is None) != (args.precio_salida is None):
-        parser.error("--precio-entrada y --precio-salida van juntos")
+    if (args.integrante is None) != (args.dia is None):
+        parser.error("--integrante y --dia van juntos")
+    if args.integrante is not None and args.per_type > PER_TYPE:
+        parser.error(f"en un lote, --per-type no puede pasar de {PER_TYPE}")
     return args
 
 
@@ -274,23 +369,8 @@ def _positive_int(value: str) -> int:
 
 
 def _print_metrics_summary(rows: list[dict]) -> None:
-    summary = summarize_metrics(rows)
-    print(
-        "Clasificaciones correctas: "
-        f"{summary.correct_classifications}/{summary.classified}"
-    )
-    print(f"Campos correctos: {summary.correct_fields}/{summary.total_fields}")
-    print(
-        f"Campos ausentes: {summary.missing_fields}; "
-        f"incorrectos: {summary.incorrect_fields}"
-    )
-    print(f"Documentos completos: {summary.complete_documents}/{summary.extracted}")
-    print(
-        f"JSON inválidos: {summary.invalid_json}; fallos de API: {summary.api_failures}"
-    )
-    print(f"Fallos por tipo: {summary.failures_by_kind}")
-    if summary.mean_seconds is not None:
-        print(f"Tiempo medio por documento: {summary.mean_seconds:.2f} s")
+    for line in metrics_summary_lines(summarize_metrics(rows)):
+        print(line)
 
 
 def _print_model_test_summary(
@@ -299,73 +379,11 @@ def _print_model_test_summary(
     input_price: float | None,
     output_price: float | None,
 ) -> None:
-    total = len(rows)
-    correct = sum(row["predicted_type"] == row["real_type"] for row in rows)
-    valid = sum(row["json_valid"] for row in rows)
-    # Solo las imágenes con las dos llamadas correctas tienen latencia completa.
-    latencies = sorted(
-        row["classification_latency_s"] + row["extraction_latency_s"]
-        for row in rows
-        if row["extraction_latency_s"] != ""
-    )
-    errors = Counter(row["error_stage"] for row in rows if row["error_stage"])
-    accuracy = correct / total
-    valid_rate = valid / total
-    p95 = _percentile_95(latencies)
-
-    print(f"Modelo: {model} · PROMPT_VERSION {PROMPT_VERSION}")
-    print(f"Acierto en clasificación: {correct}/{total} ({accuracy:.1%})")
-    print(f"JSON válidos: {valid}/{total} ({valid_rate:.1%})")
-    if latencies:
-        mean = sum(latencies) / len(latencies)
-        print(
-            f"Latencia por imagen ({len(latencies)} con las dos llamadas correctas): "
-            f"media {mean:.2f} s, p95 {p95:.2f} s"
-        )
-    else:
-        print("Latencia por imagen: sin imágenes con las dos llamadas correctas")
-    stages = ", ".join(f"{stage}: {count}" for stage, count in sorted(errors.items()))
-    print(f"Errores por etapa: {stages or 'ninguno'}")
-    dataset_cost = None
-    if input_price is None or output_price is None:
-        print("Coste estimado: sin calcular (pasa --precio-entrada y --precio-salida)")
-    else:
-        # Los tokens de las llamadas que Groq rechaza no se conocen: no entran.
-        cost = (
-            sum(row["input_tokens"] for row in rows) * input_price
-            + sum(row["output_tokens"] for row in rows) * output_price
-        ) / 1_000_000
-        dataset_cost = cost / total * DATASET_SIZE
-        print(
-            f"Coste estimado: {cost:.4f} USD la muestra, "
-            f"{dataset_cost:.2f} USD las {DATASET_SIZE} imágenes"
-        )
-
-    quality_met = (
-        accuracy >= MIN_CLASSIFICATION_ACCURACY
-        and valid_rate >= MIN_VALID_JSON_RATE
-        and p95 is not None
-        and p95 <= MAX_P95_LATENCY_S
-    )
-    print(f"Objetivos de calidad: {_targets_verdict(quality_met, dataset_cost)}")
-
-
-def _targets_verdict(quality_met: bool, dataset_cost: float | None) -> str:
-    """Veredicto de los cuatro objetivos; sin coste no pueden darse por cumplidos."""
-    if not quality_met:
-        return "NO CUMPLIDOS"
-    if dataset_cost is None:
-        return "SIN COMPROBAR: falta el coste"
-    if dataset_cost > MAX_DATASET_COST_USD:
-        return "NO CUMPLIDOS"
-    return "CUMPLIDOS"
-
-
-def _percentile_95(sorted_values: list[float]) -> float | None:
-    """Percentil 95 por rango más cercano: el menor valor que deja debajo el 95 %."""
-    if not sorted_values:
-        return None
-    return sorted_values[math.ceil(0.95 * len(sorted_values)) - 1]
+    summary = summarize_model_test(rows)
+    for line in model_test_summary_lines(
+        summary, model, PROMPT_VERSION, input_price, output_price
+    ):
+        print(line)
 
 
 if __name__ == "__main__":

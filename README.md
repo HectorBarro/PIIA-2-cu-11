@@ -140,7 +140,8 @@ PIIA-2-cu-11/
 ├── decisions/     # Decisiones de arquitectura y diseño (ADR)
 ├── docs/          # Documentación general, materiales y actas del proyecto
 ├── Notebooks/     # Cuadernos para exploración y experimentación con los datos
-├── output/        # Resultados generados, métricas y exportaciones
+├── output/        # Resultados generados, métricas y exportaciones (no se versiona)
+├── resultados/    # Lotes de la evaluación ampliada y su agregado (se versiona)
 ├── script/        # Scripts auxiliares, incluida la evaluación del modelo
 ├── specs/         # Especificaciones funcionales, hechas y pendientes
 ├── src/           # Código fuente de la aplicación y del procesamiento documental
@@ -162,6 +163,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Hecha |
 | [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Hecha |
 | [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
+| [`evaluacion-ampliada.md`](specs/evaluacion-ampliada.md) | Repartir la evaluación en lotes de 24 documentos entre los tres integrantes, subir cada lote al repositorio, juntarlos y mostrar el agregado en la app | 6 | En curso |
 
 La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec. Su comportamiento base está descrito en [`ARCHITECTURE.md`](ARCHITECTURE.md) (componente Integraciones y flujo 3, «Preguntar sobre el documento») y en el [ADR de consulta por rutas JSON](decisions/consulta-por-rutas-json.md); `consulta-documento.md` solo cubre lo que se añade sobre ellos.
 
@@ -261,6 +263,7 @@ docker compose down --rmi all    # además borra la imagen (se reconstruirá la 
 |---|---|---|
 | `data/` | Dataset y perfiles guardados (`data/profiles/`) | Se conserva: es tu carpeta, compartida con el contenedor |
 | `output/` | Reportes de métricas y exportaciones | Se conserva |
+| `resultados/` | Lotes y agregado de la evaluación ampliada, de solo lectura para la app | Se conserva: es la carpeta del repositorio |
 | Sesión de la app | Documentos subidos, revisiones y validaciones en curso | Se pierde al reiniciar o recargar: vive en la memoria de la sesión |
 
 Exporta lo validado antes de parar la app si lo necesitas.
@@ -278,7 +281,7 @@ Exporta lo validado antes de parar la app si lo necesitas.
 Con la imagen ya construida (`docker build -t procesamiento-documental .`), este comando crea el contenedor equivalente. Después se para y se arranca con `docker stop piia` y `docker start piia`:
 
 ```bash
-docker run -d --name piia -p 8501:8501 --env-file .env -v "$(pwd)/data:/app/data" -v "$(pwd)/output:/app/output" procesamiento-documental
+docker run -d --name piia -p 8501:8501 --env-file .env -v "$(pwd)/data:/app/data" -v "$(pwd)/output:/app/output" -v "$(pwd)/resultados:/app/resultados:ro" procesamiento-documental
 ```
 
 En PowerShell, sustituye `$(pwd)` por `${PWD}`.
@@ -359,7 +362,7 @@ Una sola ejecución mide el modelo de `GROQ_MODEL` y compara su extracción con 
 ```bash
 python script/evaluar_metricas.py
 python script/evaluar_metricas.py --per-type 3
-python script/evaluar_metricas.py --precio-entrada <USD/M> --precio-salida <USD/M>
+python script/evaluar_metricas.py --precio-entrada <USD/M> --precio-salida <USD/M>   # otro precio
 ```
 
 Procesa 12 facturas y 12 informes de alta (muestra fija, semilla 42); `--per-type N` cambia el número de cada tipo. Llama a Groq una sola vez por documento. Con ese mismo resultado guarda dos ficheros en `output/`, con una fila por documento cada uno:
@@ -367,11 +370,44 @@ Procesa 12 facturas y 12 informes de alta (muestra fija, semilla 42); `--per-typ
 - `prueba_modelo_<AAAAMMDD-HHMM>.csv`: tipo predicho, validez del JSON, latencia de cada llamada, tokens, intentos (incluidas las llamadas que piden corregir el formato), campos ausentes y el texto en bruto de la extracción.
 - `metricas_<AAAAMMDD-HHMMSS-ffffff>.csv`: clasificación, validez del JSON, conteos de campos frente a la referencia, errores y tiempo total. No guarda los valores de referencia ni los extraídos.
 
-Al terminar imprime el resumen de las métricas y el de la prueba: acierto en clasificación, JSON válidos, latencia, errores por etapa, coste estimado y si se cumplen los objetivos de calidad. Los precios, en USD por millón de tokens, son opcionales y van juntos: dependen del modelo y Groq los cambia. Sin ellos no se calcula el coste, y si los otros tres objetivos se cumplen, el resultado es «sin comprobar: falta el coste» en lugar de «cumplidos».
+Al terminar imprime el resumen de las métricas y el de la prueba: acierto en clasificación, JSON válidos, latencia, errores por etapa, coste estimado y si se cumplen los objetivos de calidad. El coste se calcula siempre con el precio de Groq para el modelo, fijo en `metricas.py`: 0,80 USD por millón de tokens de entrada (`DEFAULT_INPUT_PRICE`) y 4,00 USD por millón de salida (`DEFAULT_OUTPUT_PRICE`), consultado el 03-12-2026. Si Groq lo cambia, se actualizan esas constantes, o se pasa otro precio con `--precio-entrada` o `--precio-salida`, cada uno por separado. Con los tokens de la ejecución del 26-11-2026, ese precio da unos 4,66 USD por las 1000 imágenes.
 
 Gasta cuota de Groq y envía imágenes: son 48 llamadas con la muestra por defecto. En el nivel `on_demand` el límite es de 200 000 tokens al día; si se agota a mitad de la ejecución, los documentos restantes quedan como errores con un 429, y hay que descontarlos al leer el resumen.
 
 La comparación es `compare_extraction()` de `metricas.py`: compara los campos no nulos de la verdad de referencia limpia, ignorando mayúsculas y espacios. Las listas se comparan completas y en orden, como un solo campo. Un documento es correcto si coinciden todos sus campos evaluables. Una extracción sin objeto JSON queda fuera del acierto de extracción, y un fallo sin clasificación, fuera del acierto de clasificación. El tiempo incluye los reintentos y las esperas.
+
+### Evaluación ampliada entre los tres integrantes
+
+La cuota diaria de Groq solo da para unos 24 documentos por clave. Para medir sobre más documentos, cada integrante evalúa un lote distinto de 24 documentos (12 facturas y 12 informes de alta) cada día, con su propia clave, y los lotes se suben al repositorio. Ningún documento se repite entre lotes: cada tipo se baraja una vez con la semilla 42, y cada lote toma su propio tramo (`batch_documents()` de `ingesta.py`).
+
+| Día | Integrante 1 | Integrante 2 | Integrante 3 |
+|---|---|---|---|
+| 1 | lote 1 | lote 2 | lote 3 |
+| 2 | lote 4 | lote 5 | lote 6 |
+| 3 | lote 7 | lote 8 | lote 9 |
+| 4 | lote 10 | lote 11 | lote 12 |
+
+El «día» es el día de la campaña, no del calendario: quien se salte uno hace el siguiente que le toque, y los lotes no se pisan. Cada día, desde la raíz del repositorio y con la cuota sin gastar (es decir, sin haber usado antes la app con esa clave):
+
+```bash
+git pull
+python script/evaluar_metricas.py --integrante 2 --dia 1
+git add resultados/evaluacion/lote_02.csv
+git commit -m "Lote 2 de la evaluación ampliada"
+git push
+```
+
+El script escribe los CSV locales de `output/`, como siempre, y además `resultados/evaluacion/lote_<NN>.csv`. Este fichero se versiona y tiene una fila por documento: lote, integrante, fecha, modelo, `PROMPT_VERSION`, las columnas del CSV de métricas, las latencias, los tokens y los intentos. No guarda valores extraídos ni de referencia. Como cada integrante escribe su propio fichero, los `push` no entran en conflicto.
+
+Si la cuota corta un lote, se relanza el mismo comando otro día: el script reutiliza los documentos ya hechos y solo vuelve a procesar los que faltan o fallaron por la API. Si el lote se midió con otro modelo u otra `PROMPT_VERSION`, el script se niega a tocarlo. `--per-type N` (hasta 12) usa solo los N primeros documentos de cada tipo del lote, para hacer una prueba corta; ese lote de prueba hay que borrarlo antes de empezar.
+
+Para juntar los lotes, después de `git pull`:
+
+```bash
+python script/agregar_evaluacion.py
+```
+
+Escribe `resultados/evaluacion_agregada.csv`, que es el que muestra la app, e imprime los dos resúmenes sobre todos los documentos, con el coste estimado (con el precio fijo de `metricas.py`, o el de `--precio-entrada` y `--precio-salida`) y el veredicto de los objetivos de calidad. No llama a Groq. Termina con un error si un documento aparece en dos lotes o si hay lotes medidos con modelos o `PROMPT_VERSION` distintos, porque no serían comparables. Conviene que lo ejecute una sola persona y suba el agregado.
 
 ### Interfaz Streamlit
 
@@ -389,7 +425,7 @@ La comparación es `compare_extraction()` de `metricas.py`: compara los campos n
 - **Edición y validación humana:** en `campos` se corrige la columna `valor`; la columna `campo` no se edita. En `procedimientos` y `medicamentos` se pueden además añadir y borrar filas. Tras cada cambio la app reconstruye el JSON con `tables_to_entities()` y lo valida contra el esquema de su tipo: los errores, con la ruta del campo, y los campos ausentes aparecen sobre las tablas. Una celda vacía es `null`, una tabla de lista sin filas es `null` y un número escrito como texto se guarda como número; los códigos (`cpt`, `npi`) son texto y conservan los ceros a la izquierda. El botón «Marcar como validado» solo está activo si el JSON editado es válido, y cualquier edición posterior lo deja otra vez como no validado. Editar no llama a Groq.
 - **Exportación:** bajo las tablas, tres botones descargan el resultado como `<imagen>_entidades.json`, `.csv` y `.xlsx`, donde `<imagen>` es el nombre del documento sin la extensión. Solo están activos cuando una persona ha marcado el resultado como validado, y se exporta la última versión validada, con sus campos adicionales, no la respuesta original del modelo ni lo que haya editado después. Si hay cambios posteriores sin validar, un aviso lo dice y hay que volver a pulsar «Marcar como validado» para exportarlos. El JSON lleva `source_file`, `document_type`, `validated_by_human`, `entities` y `additional_fields`, que son los campos adicionales aparte de los del esquema. El CSV tiene las columnas `campo` y `valor`, con una fila por valor, y al final una por cada campo adicional con la ruta `additional_fields.<nombre>`; y rutas como `patient.name` o `procedures[0].cpt`; va en UTF-8 con BOM y un `null` es una celda vacía. El Excel tiene una hoja por tabla y, si hay campos adicionales, la hoja `campos_adicionales`. Los códigos conservan los ceros a la izquierda en los tres; al abrir el CSV en una hoja de cálculo hay que importar la columna `valor` como texto para no perderlos.
 - **Pestaña «Consulta al documento»:** permite conversar sobre el JSON del documento y pedir campos adicionales visibles en la imagen. «Marcar como validado» funciona como un guardado para el chat: responde con el último JSON validado y, mientras no se haya validado ninguno, con el que extrajo el modelo. Editar después de validar no cambia lo que usa el chat hasta que se valida otra vez. Una línea sobre el chat dice qué versión está usando y si hay cambios sin validar. El chat localiza el dato en el JSON y responde con su valor; si la pregunta es ambigua o el dato falta, pide una aclaración. Cada respuesta con evidencias lleva a su derecha un botón «Referencias» que abre un desplegable con una tabla (origen, campo y valor) y la imagen del documento con las cajas OCR resaltadas, de modo que las referencias solo ocupan espacio cuando se piden. El botón «Ampliar» del desplegable abre una ventana grande con la misma tabla y la imagen a todo el ancho, para ver bien las cajas. Cuando una respuesta se apoya en un dato corregido, lo dice, y debajo aparece el campo y el valor que había extraído el modelo. Si la consulta o el campo adicional fallan, la app los muestra igual que un fallo del procesado: un aviso en castellano con qué ha pasado y qué hacer, y el texto original plegado en «Detalle técnico del error». Si el OCR falla, un aviso en la pestaña «Documento» explica que el chat no podrá señalar los datos en la imagen; el documento se puede revisar, exportar y consultar igualmente.
-- **Pestaña «Reporte de métricas»:** resume los 1000 documentos del dataset, cuántos se han procesado en la sesión, el acierto de clasificación frente al tipo del dataset y los tiempos. Un documento cuya clasificación falló aparece como «Error» y no cuenta en el acierto. Al final, la sección «Última evaluación» muestra el `metricas_*.csv` más reciente de `output/` (por la fecha de su nombre): su fecha y nombre, el acierto de clasificación, los campos correctos, los documentos completos, los JSON inválidos, los fallos de API y por tipo, el tiempo medio y la tabla por documento. No llama a Groq; si no hay ningún reporte, indica el comando para generarlo.
+- **Pestaña «Reporte de métricas»:** resume los 1000 documentos del dataset, cuántos se han procesado en la sesión, el acierto de clasificación frente al tipo del dataset y los tiempos. Un documento cuya clasificación falló aparece como «Error» y no cuenta en el acierto. Al final, la sección «Evaluación agregada» muestra `resultados/evaluacion_agregada.csv` (ver [Evaluación ampliada](#evaluación-ampliada-entre-los-tres-integrantes)): cuántos documentos, lotes e integrantes reúne, el modelo y la `PROMPT_VERSION`, el acierto de clasificación, los campos correctos, los documentos completos, los JSON inválidos, los fallos de API y por tipo, el tiempo medio, la latencia p95 y la tabla por documento. No llama a Groq; si no hay agregado, indica los comandos para generarlo.
 
 Si faltan `GROQ_API_KEY` o `GROQ_MODEL`, la app indica qué variable configurar y desactiva el procesamiento; se puede seguir navegando por los documentos. Los resultados, las correcciones y las conversaciones se conservan solo en la sesión activa de Streamlit: volver a un documento ya procesado muestra su resultado, con lo que se haya corregido y su marca de validación, sin llamar a Groq. Volver a procesar un documento descarta sus correcciones. La app guarda la revisión de cada documento en `st.session_state["document_reviews"]`, con el JSON corregido (`entities`), la marca (`validated`) y la copia del JSON de la última validación (`validated_entities`), que es la que usa la consulta.
 

@@ -9,11 +9,17 @@ import pytest
 from procesamiento_documental.cliente import ModelResponse
 from procesamiento_documental.ingesta import Document
 from procesamiento_documental.metricas import (
+    BATCH_FIELDS,
     METRICS_FIELDS,
     MetricsSummary,
     compare_extraction,
+    load_aggregate,
+    load_batch,
     load_latest_metrics,
+    merge_batches,
     summarize_metrics,
+    summarize_model_test,
+    write_batch,
 )
 from procesamiento_documental.pipeline import DocumentResult
 from procesamiento_documental.validacion import validate_extraction
@@ -213,3 +219,120 @@ def test_load_latest_metrics_rechaza_otra_cabecera(tmp_path):
 
     with pytest.raises(ValueError, match=path.name):
         load_latest_metrics(tmp_path)
+
+
+def _batch_row(batch, document, model="modelo", prompt_version="1.3"):
+    return {
+        **dict.fromkeys(BATCH_FIELDS, ""),
+        "lote": batch,
+        "integrante": 1,
+        "fecha": "2026-12-04",
+        "modelo": model,
+        "prompt_version": prompt_version,
+        "documento": document,
+        "tipo_real": "bill",
+        "tipo_predicho": "bill",
+        "clasificacion_correcta": True,
+        "json_valido": True,
+        "campos_totales": 3,
+        "campos_correctos": 2,
+        "campos_ausentes": 1,
+        "campos_incorrectos": 0,
+        "documento_correcto": False,
+        "tiempo_s": 2.5,
+        "classification_latency_s": 0.5,
+        "extraction_latency_s": 1.25,
+        "input_tokens": 4000,
+        "output_tokens": 300,
+        "attempts": 2,
+    }
+
+
+def test_un_lote_vuelve_igual_tras_escribirlo_y_leerlo(tmp_path):
+    rows = [_batch_row(1, "a.jpg"), _batch_row(1, "b.jpg") | {"tipo_error": "cuota"}]
+    path = tmp_path / "lote_01.csv"
+
+    write_batch(path, rows)
+
+    assert load_batch(path) == rows
+
+
+def test_merge_batches_junta_y_ordena_los_lotes(tmp_path):
+    write_batch(tmp_path / "lote_02.csv", [_batch_row(2, "c.jpg")])
+    write_batch(
+        tmp_path / "lote_01.csv", [_batch_row(1, "b.jpg"), _batch_row(1, "a.jpg")]
+    )
+
+    rows = merge_batches(tmp_path)
+
+    assert [(row["lote"], row["documento"]) for row in rows] == [
+        (1, "a.jpg"),
+        (1, "b.jpg"),
+        (2, "c.jpg"),
+    ]
+
+
+def test_merge_batches_rechaza_un_documento_repetido(tmp_path):
+    write_batch(tmp_path / "lote_01.csv", [_batch_row(1, "a.jpg")])
+    write_batch(tmp_path / "lote_02.csv", [_batch_row(2, "a.jpg")])
+
+    with pytest.raises(ValueError, match="a.jpg"):
+        merge_batches(tmp_path)
+
+
+@pytest.mark.parametrize("other", [{"model": "otro-modelo"}, {"prompt_version": "9.9"}])
+def test_merge_batches_no_mezcla_mediciones_distintas(tmp_path, other):
+    write_batch(tmp_path / "lote_01.csv", [_batch_row(1, "a.jpg")])
+    write_batch(tmp_path / "lote_02.csv", [_batch_row(2, "b.jpg", **other)])
+
+    with pytest.raises(ValueError, match="no son comparables"):
+        merge_batches(tmp_path)
+
+
+def test_merge_batches_rechaza_otra_cabecera(tmp_path):
+    (tmp_path / "lote_01.csv").write_text("documento\na.jpg\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="lote_01.csv"):
+        merge_batches(tmp_path)
+
+
+def test_load_aggregate_sin_fichero_devuelve_none(tmp_path):
+    assert load_aggregate(tmp_path / "evaluacion_agregada.csv") is None
+
+
+def test_summarize_model_test_calcula_acierto_latencia_y_tokens():
+    rows = [
+        {
+            "real_type": "bill",
+            "predicted_type": "bill",
+            "json_valid": True,
+            "error_stage": "",
+            "classification_latency_s": 1.0,
+            "extraction_latency_s": float(index),
+            "input_tokens": 10,
+            "output_tokens": 1,
+        }
+        for index in range(1, 20)
+    ] + [
+        {
+            "real_type": "bill",
+            "predicted_type": "",
+            "json_valid": False,
+            "error_stage": "classification",
+            "classification_latency_s": "",
+            "extraction_latency_s": "",
+            "input_tokens": 0,
+            "output_tokens": 0,
+        }
+    ]
+
+    summary = summarize_model_test(rows)
+
+    assert summary.documents == 20
+    assert summary.correct_classifications == 19
+    assert summary.valid_json == 19
+    assert summary.latencies == 19
+    assert summary.p95_latency_s == 20.0
+    assert summary.mean_latency_s == pytest.approx(11.0)
+    assert summary.errors_by_stage == {"classification": 1}
+    assert (summary.input_tokens, summary.output_tokens) == (190, 19)
