@@ -14,4 +14,6 @@ services:
       # Dataset y perfiles guardados (data/profiles/): persisten fuera del contenedor.
       - ./data:/app/data
       - ./output:/app/output
-    restart: unless-stopped
+    # Sin reinicio automático: la app solo corre cuando se arranca a mano,
+    # no cada vez que se abre Docker Desktop.
+    restart: "no"

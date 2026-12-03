@@ -235,7 +235,7 @@ docker compose up --build -d
 
 También puedes pararla y arrancarla con los botones de Docker Desktop. Si el contenedor no existe (por ejemplo, tras un `down`), `start` no hace nada: usa `docker compose up -d`, que no reconstruye la imagen si ya existe.
 
-El contenedor se reinicia solo al abrir Docker Desktop, salvo que lo hayas parado con `stop`.
+El contenedor no se arranca solo: al cerrar Docker Desktop o reiniciar el equipo se para, y al volver a abrir Docker sigue parado hasta que lo arranques con `docker compose start` (o `docker compose up -d`).
 
 **4. Cuándo hay que volver a construir**
 
