@@ -36,6 +36,15 @@ APP_PATH = Path(__file__).resolve().parents[1] / "src" / "app.py"
 def app(monkeypatch):
     """La app sin el `.env` de la máquina ni las variables de Groq."""
     monkeypatch.setattr("dotenv.load_dotenv", lambda *_args, **_kwargs: None)
+    # Sin el RapidOCR real: ni la precarga ni el OCR que corre junto a Groq.
+    # Los tests que necesitan líneas OCR lo vuelven a sustituir.
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.warm_up_ocr", lambda: None
+    )
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion.recognize_image",
+        lambda _image, **_kwargs: [],
+    )
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_MODEL", raising=False)
     return AppTest.from_file(str(APP_PATH), default_timeout=60)
@@ -122,6 +131,11 @@ def test_processing_runs_ocr_once_and_saves_its_lines(app, monkeypatch):
         assert not app.exception
         assert app.session_state["document_ocr"][key]["lines"] == [line]
         assert calls == [line]
+        result = app.session_state["document_results"][key]
+        assert result["total_seconds"] >= 0
+        metrics = {metric.label: metric.value for metric in app.metric}
+        assert metrics["Latencia del modelo"] != "—"
+        assert metrics["Tiempo total"].endswith(" s")
     finally:
         st.cache_resource.clear()
 

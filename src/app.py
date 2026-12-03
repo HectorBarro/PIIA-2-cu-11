@@ -3,6 +3,9 @@
 import hashlib
 import json
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -47,6 +50,7 @@ from procesamiento_documental.localizacion import (
     locate_evidence,
     recognize_image,
     recognize_pages,
+    warm_up_ocr,
 )
 from procesamiento_documental.mensajes import (
     OCR_DRAW_ERROR_NOTE,
@@ -97,6 +101,14 @@ STAGE_LABELS = {
     STAGE_CLASSIFICATION: "clasificación",
     STAGE_EXTRACTION: "extracción",
 }
+LATENCY_HELP = (
+    "Tiempo que el modelo de Groq tarda en responder, sumando sus llamadas. "
+    "No cuenta las esperas por el límite de uso ni el OCR."
+)
+TOTAL_TIME_HELP = (
+    "Tiempo desde que se pulsa «Procesar documento» hasta tener el resultado: "
+    "llamadas al modelo, esperas por el límite de uso de Groq y OCR local."
+)
 # Mensaje para un fallo que no viene del modelo: un error del propio código.
 UNEXPECTED_ERROR_MESSAGE = model_error_message(None)
 TABLE_TITLES = {
@@ -142,6 +154,15 @@ st.markdown(
 @st.cache_resource
 def _model_client() -> ModelClient:
     return ModelClient.from_env()
+
+
+@st.cache_resource
+def _start_ocr_warm_up() -> threading.Thread:
+    """Carga el motor OCR en segundo plano, una vez por proceso, sin bloquear la
+    página: así el primer documento no espera a que se cargue."""
+    thread = threading.Thread(target=warm_up_ocr, name="ocr-warm-up", daemon=True)
+    thread.start()
+    return thread
 
 
 @st.cache_data
@@ -607,6 +628,10 @@ def _show_profile_setup(
             _show_profile_editor(selected_profile)
 
 
+def _format_seconds(seconds: object) -> str:
+    return f"{seconds:.2f} s" if isinstance(seconds, (int, float)) else "—"
+
+
 def _is_blank(value: object) -> bool:
     return (
         value is None
@@ -1042,7 +1067,8 @@ def _report_row(
         ),
         "Estado": state,
         "Resultado": outcome,
-        "Tiempo (s)": result.get("processing_seconds") if processed else None,
+        "Latencia (s)": result.get("processing_seconds") if processed else None,
+        "Tiempo total (s)": result.get("total_seconds") if processed else None,
     }
 
 
@@ -1058,6 +1084,7 @@ if demo is not None and demo.scenario is not None:
         client = SimulatedClient(demo.scenario)
         recognize = client.recognize_image
 else:
+    _start_ocr_warm_up()
     try:
         client = _model_client()
     except RuntimeError as error:
@@ -1183,14 +1210,21 @@ with st.sidebar:
         if current_result.get("profile_detected"):
             detected_name = current_result.get("profile_name")
             st.caption(f"Perfil detectado automáticamente: {detected_name}")
-        elapsed = current_result.get("processing_seconds")
+        latency = current_result.get("processing_seconds")
         st.metric(
-            "Tiempo de proceso",
-            f"{elapsed:.2f} s" if isinstance(elapsed, (int, float)) else "—",
+            "Latencia del modelo",
+            _format_seconds(latency),
+            help=LATENCY_HELP,
+        )
+        st.metric(
+            "Tiempo total",
+            _format_seconds(current_result.get("total_seconds")),
+            help=TOTAL_TIME_HELP,
         )
     else:
         st.metric("Clasificación", "Pendiente")
-        st.metric("Tiempo de proceso", "—")
+        st.metric("Latencia del modelo", "—", help=LATENCY_HELP)
+        st.metric("Tiempo total", "—", help=TOTAL_TIME_HELP)
         st.caption("Las métricas aparecerán al procesar el documento.")
 
     if document_name:
@@ -1293,7 +1327,14 @@ with document_tab:
         with status_column:
             if process_clicked:
                 processed_result = None
+                # Tiempo total del botón: OCR, llamadas y esperas por la cuota.
+                started_at = time.perf_counter()
                 if is_dataset_document:
+                    # El OCR local corre a la vez que las llamadas a Groq; si la
+                    # extracción falla, su resultado se descarta.
+                    ocr_pool = ThreadPoolExecutor(max_workers=1)
+                    ocr_future = ocr_pool.submit(recognize, image_bytes)
+                    ocr_pool.shutdown(wait=False)
                     try:
                         with st.spinner("Clasificando y extrayendo datos con Groq..."):
                             processed_result = procesar_documento(client, image_bytes)
@@ -1312,7 +1353,7 @@ with document_tab:
                         if isinstance(processed_result.get("entities"), dict):
                             try:
                                 with st.spinner("Localizando texto en la imagen..."):
-                                    lines = recognize(image_bytes)
+                                    lines = ocr_future.result()
                             except ErrorOCR as error:
                                 ocr_results[document_key] = {
                                     "pages": [image_bytes],
@@ -1325,6 +1366,10 @@ with document_tab:
                                     "lines": lines,
                                     "error": None,
                                 }
+                        processed_result = {
+                            **processed_result,
+                            "total_seconds": time.perf_counter() - started_at,
+                        }
                 else:
                     try:
                         with st.spinner("Aplicando OCR y extrayendo con el perfil..."):
@@ -1371,6 +1416,7 @@ with document_tab:
                             "profile_name": active_profile.name,
                             "profile_detected": profile_choice == AUTO_PROFILE,
                             "processing_seconds": response.latency_s,
+                            "total_seconds": time.perf_counter() - started_at,
                             "entities": extraction_result["entities"],
                             "validation": extraction_result["validation"],
                             "classification": None,
@@ -1669,14 +1715,19 @@ with report_tab:
     correct_classifications = sum(
         row["Resultado"] == "Correcta" for row in classified_dataset
     )
-    processing_times = [
-        row["Tiempo (s)"]
+    latencies = [
+        row["Latencia (s)"]
         for row in records
-        if isinstance(row["Tiempo (s)"], (int, float))
+        if isinstance(row["Latencia (s)"], (int, float))
+    ]
+    total_times = [
+        row["Tiempo total (s)"]
+        for row in records
+        if isinstance(row["Tiempo total (s)"], (int, float))
     ]
     total_dataset = len(dataset_records)
 
-    metric_columns = st.columns(5)
+    metric_columns = st.columns(6)
     metric_columns[0].metric("Documentos del dataset", total_dataset)
     metric_columns[1].metric("Procesados", total_dataset - len(pending_dataset))
     metric_columns[2].metric("Pendientes", len(pending_dataset))
@@ -1690,10 +1741,14 @@ with report_tab:
         help="Comparación con el tipo documental del dataset.",
     )
     metric_columns[4].metric(
-        "Tiempo medio",
-        f"{sum(processing_times) / len(processing_times):.2f} s"
-        if processing_times
-        else "—",
+        "Latencia media",
+        _format_seconds(sum(latencies) / len(latencies) if latencies else None),
+        help=LATENCY_HELP,
+    )
+    metric_columns[5].metric(
+        "Tiempo total medio",
+        _format_seconds(sum(total_times) / len(total_times) if total_times else None),
+        help=TOTAL_TIME_HELP,
     )
 
     if uploaded_records:

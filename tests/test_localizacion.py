@@ -12,6 +12,7 @@ from procesamiento_documental.localizacion import (
     locate_evidence,
     recognize_image,
     recognize_pages,
+    warm_up_ocr,
 )
 
 
@@ -63,6 +64,22 @@ def test_recognize_image_keeps_only_valid_confident_lines(monkeypatch):
             "confidence": 0.9,
         }
     ]
+
+
+def test_warm_up_ocr_loads_the_engine_and_hides_its_errors(monkeypatch):
+    loads = []
+    monkeypatch.setattr(
+        "procesamiento_documental.localizacion._ocr_engine",
+        lambda: loads.append(1),
+    )
+    warm_up_ocr()
+    assert loads == [1]
+
+    def broken():
+        raise OSError("modelo ONNX no encontrado")
+
+    monkeypatch.setattr("procesamiento_documental.localizacion._ocr_engine", broken)
+    warm_up_ocr()
 
 
 def test_recognize_image_reports_invalid_image():
