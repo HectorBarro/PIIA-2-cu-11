@@ -7,8 +7,15 @@ import pytest
 
 from procesamiento_documental.cliente import ModelError, ModelResponse
 from procesamiento_documental.ingesta import Document, load_dataset, sample_documents
-from procesamiento_documental.metricas import METRICS_FIELDS
-from script import evaluar_metricas
+from procesamiento_documental.metricas import (
+    DEFAULT_INPUT_PRICE,
+    DEFAULT_OUTPUT_PRICE,
+    METRICS_FIELDS,
+    load_batch,
+    write_batch,
+)
+from procesamiento_documental.prompts import PROMPT_VERSION
+from script import agregar_evaluacion, evaluar_metricas
 from script.evaluar_metricas import COLUMNS, evaluate_document
 
 
@@ -151,7 +158,7 @@ def test_sin_argumentos_la_muestra_es_de_12_por_tipo(sample_spy, capsys):
         "bill": 12,
         "discharge_summary": 12,
     }
-    assert "Coste estimado: sin calcular" in capsys.readouterr().out
+    assert "USD las 1000 imágenes" in capsys.readouterr().out
 
 
 def test_per_type_cambia_el_numero_de_cada_tipo(sample_spy):
@@ -168,8 +175,7 @@ def test_per_type_cambia_el_numero_de_cada_tipo(sample_spy):
     [
         ["--per-type", "0"],
         ["--per-type", "dos"],
-        ["--precio-entrada", "1"],
-        ["--precio-salida", "1"],
+        ["--precio-entrada", "caro"],
     ],
 )
 def test_argumentos_invalidos_terminan_con_error(argv):
@@ -237,3 +243,143 @@ def test_un_coste_de_10_usd_o_menos_cumple_los_objetivos(capsys):
     verdict = _verdict(capsys, [_model_test_row(10_000)], 1.0, 1.0)
 
     assert verdict == "CUMPLIDOS"
+
+
+# --- Evaluación ampliada: lotes ---
+
+
+@pytest.fixture
+def batch_run(tmp_path, monkeypatch):
+    """`main()` sin red con un dataset de 4 documentos por tipo y lotes de 2."""
+    client = FakeClient('{"name":"REFERENCIA"}')
+    documents = []
+    for document_type in ("bill", "discharge_summary"):
+        for index in range(4):
+            image = tmp_path / f"{document_type}_{index}.jpg"
+            image.write_bytes(b"\xff\xd8\xfftest")
+            documents.append(Document(image, document_type, {"name": "referencia"}))
+    batch_dir = tmp_path / "resultados" / "evaluacion"
+    monkeypatch.setattr(evaluar_metricas, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setattr(evaluar_metricas, "BATCH_DIR", batch_dir)
+    monkeypatch.setattr(evaluar_metricas, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(evaluar_metricas, "PER_TYPE", 2)
+    monkeypatch.setattr(evaluar_metricas, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(evaluar_metricas.ModelClient, "from_env", lambda: client)
+    monkeypatch.setattr(evaluar_metricas, "load_dataset", lambda: documents)
+    return client, batch_dir
+
+
+def test_un_lote_se_guarda_en_resultados(batch_run, capsys):
+    client, batch_dir = batch_run
+
+    evaluar_metricas.main(["--integrante", "2", "--dia", "1", "--per-type", "2"])
+
+    rows = load_batch(batch_dir / "lote_02.csv")
+    assert len(rows) == 4
+    assert {row["lote"] for row in rows} == {2}
+    assert {row["integrante"] for row in rows} == {2}
+    assert {row["modelo"] for row in rows} == {"modelo-de-prueba"}
+    assert {row["prompt_version"] for row in rows} == {PROMPT_VERSION}
+    assert client.classify_calls == 4
+    assert "lote 2" in capsys.readouterr().out
+
+
+def test_relanzar_un_lote_solo_repite_los_fallos(batch_run):
+    client, batch_dir = batch_run
+    evaluar_metricas.main(["--integrante", "1", "--dia", "1", "--per-type", "2"])
+    path = batch_dir / "lote_01.csv"
+    rows = load_batch(path)
+    rows[1] |= {"etapa_error": "classification", "tipo_error": "cuota"}
+    write_batch(path, rows)
+
+    evaluar_metricas.main(["--integrante", "1", "--dia", "1", "--per-type", "2"])
+
+    assert client.classify_calls == 5
+    rows_after = load_batch(path)
+    assert [row["documento"] for row in rows_after] == [
+        row["documento"] for row in rows
+    ]
+    assert not any(row["etapa_error"] for row in rows_after)
+
+
+def test_un_lote_de_otro_modelo_no_se_toca(batch_run):
+    client, batch_dir = batch_run
+    evaluar_metricas.main(["--integrante", "1", "--dia", "1", "--per-type", "2"])
+    path = batch_dir / "lote_01.csv"
+    client.model = "otro-modelo"
+    before = path.read_bytes()
+
+    with pytest.raises(SystemExit, match="modelo-de-prueba"):
+        evaluar_metricas.main(["--integrante", "1", "--dia", "1", "--per-type", "2"])
+
+    assert path.read_bytes() == before
+
+
+def test_lotes_de_distintos_integrantes_no_comparten_documentos(batch_run):
+    _, batch_dir = batch_run
+    evaluar_metricas.main(["--integrante", "1", "--dia", "1", "--per-type", "2"])
+    evaluar_metricas.main(["--integrante", "2", "--dia", "1", "--per-type", "2"])
+
+    first = {row["documento"] for row in load_batch(batch_dir / "lote_01.csv")}
+    second = {row["documento"] for row in load_batch(batch_dir / "lote_02.csv")}
+    assert first and second and not first & second
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--integrante", "1"],
+        ["--dia", "1"],
+        ["--integrante", "4", "--dia", "1"],
+        ["--integrante", "1", "--dia", "0"],
+        ["--integrante", "1", "--dia", "1", "--per-type", "13"],
+    ],
+)
+def test_argumentos_de_lote_invalidos(argv):
+    with pytest.raises(SystemExit) as exit_info:
+        evaluar_metricas._parse_args(argv)
+
+    assert exit_info.value.code == 2
+
+
+def test_el_agregador_junta_los_lotes(batch_run, monkeypatch, capsys):
+    _, batch_dir = batch_run
+    evaluar_metricas.main(["--integrante", "1", "--dia", "1", "--per-type", "2"])
+    evaluar_metricas.main(["--integrante", "2", "--dia", "1", "--per-type", "2"])
+    aggregate_path = batch_dir.parent / "evaluacion_agregada.csv"
+    monkeypatch.setattr(agregar_evaluacion, "BATCH_DIR", batch_dir)
+    monkeypatch.setattr(agregar_evaluacion, "AGGREGATE_PATH", aggregate_path)
+    monkeypatch.setattr(agregar_evaluacion, "PROJECT_ROOT", batch_dir.parents[1])
+    capsys.readouterr()
+
+    agregar_evaluacion.main([])
+
+    rows = load_batch(aggregate_path)
+    assert [row["lote"] for row in rows] == [1] * 4 + [2] * 4
+    output = capsys.readouterr().out
+    assert "8 documentos de 2 lotes" in output
+    assert "Clasificaciones correctas:" in output
+    assert "Objetivos de calidad:" in output
+
+
+def test_el_agregador_sin_lotes_avisa(tmp_path, monkeypatch):
+    monkeypatch.setattr(agregar_evaluacion, "BATCH_DIR", tmp_path / "evaluacion")
+    monkeypatch.setattr(agregar_evaluacion, "PROJECT_ROOT", tmp_path)
+
+    with pytest.raises(SystemExit, match="No hay lotes"):
+        agregar_evaluacion.main([])
+
+
+def test_sin_argumentos_usa_los_precios_por_defecto():
+    args = evaluar_metricas._parse_args([])
+
+    assert (args.precio_entrada, args.precio_salida) == (
+        DEFAULT_INPUT_PRICE,
+        DEFAULT_OUTPUT_PRICE,
+    )
+
+
+def test_un_precio_cambia_solo_ese_precio():
+    args = evaluar_metricas._parse_args(["--precio-salida", "2"])
+
+    assert (args.precio_entrada, args.precio_salida) == (DEFAULT_INPUT_PRICE, 2.0)

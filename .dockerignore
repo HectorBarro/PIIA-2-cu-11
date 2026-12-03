@@ -20,6 +20,7 @@ venv/
 # Los datos y los resultados se montan como volumen (ver docker-compose.yml).
 data/
 output/
+resultados/
 
 # No hacen falta para ejecutar la app.
 tests/

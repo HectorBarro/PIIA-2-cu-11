@@ -26,7 +26,7 @@ RUN python -c "import tomllib; print(chr(10).join(tomllib.load(open('pyproject.t
 COPY src ./src
 COPY .streamlit ./.streamlit
 RUN pip install --no-deps -e . \
-    && mkdir -p data output \
+    && mkdir -p data output resultados \
     && useradd --create-home --uid 1000 app \
     && chown -R app:app /app
 USER app

@@ -4,12 +4,17 @@ import base64
 import csv
 import io
 import json
+from collections import Counter
+from pathlib import Path
 
 import pytest
 from PIL import Image
 
 from procesamiento_documental.ingesta import (
     DATASET_LAYOUT,
+    Document,
+    batch_documents,
+    batch_number,
     image_to_data_url,
     is_jpeg,
     is_supported_document,
@@ -174,3 +179,53 @@ def test_render_document_pages_renders_all_pdf_pages():
 def test_render_document_pages_rejects_invalid_pdf():
     with pytest.raises(ValueError, match="No se pudo leer el PDF"):
         render_document_pages(b"%PDF-invalid")
+
+
+def _documents(per_type):
+    return [
+        Document(Path(f"{document_type}_{index}.jpg"), document_type, {})
+        for document_type in DOCUMENT_TYPES
+        for index in range(per_type)
+    ]
+
+
+def test_cada_integrante_y_dia_tiene_su_propio_lote():
+    numbers = [
+        batch_number(member, day) for day in (1, 2, 3, 4) for member in (1, 2, 3)
+    ]
+
+    assert numbers == list(range(1, 13))
+
+
+@pytest.mark.parametrize(("member", "day"), [(0, 1), (4, 1), (1, 0)])
+def test_integrante_o_dia_fuera_de_rango(member, day):
+    with pytest.raises(ValueError):
+        batch_number(member, day)
+
+
+def test_los_lotes_son_disjuntos_y_reproducibles():
+    documents = _documents(60)
+
+    batches = [batch_documents(documents, k, 5, seed=42) for k in range(1, 13)]
+
+    names = [doc.filename for batch in batches for doc in batch]
+    assert len(names) == len(set(names)) == 12 * 10
+    for batch in batches:
+        assert Counter(doc.document_type for doc in batch) == dict.fromkeys(
+            DOCUMENT_TYPES, 5
+        )
+    assert batch_documents(documents, 3, 5, seed=42) == batches[2]
+
+
+def test_take_usa_los_primeros_del_lote():
+    documents = _documents(20)
+
+    full = batch_documents(documents, 2, 5, seed=42)
+    short = batch_documents(documents, 2, 5, seed=42, take=2)
+
+    assert short == full[:2] + full[5:7]
+
+
+def test_un_lote_que_no_cabe_da_error():
+    with pytest.raises(ValueError, match="lote 3"):
+        batch_documents(_documents(10), 3, 5, seed=42)
