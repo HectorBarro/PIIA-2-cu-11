@@ -1,0 +1,1172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CU-11 · Presentación final · Sistema de procesamiento documental mediante IA</title>
+<!--
+  Presentación final del proyecto CU-11 (PIIA II, USC, 2026/27).
+  - Se abre con doble clic en cualquier navegador; no necesita internet (fuentes e imágenes en assets/).
+  - Navegación: flechas, espacio, AvPág/RePág o clic. F: pantalla completa. V: vídeo de respaldo de la demo.
+  - PDF: python script/exportar_presentacion.py (o imprimir a PDF desde Chrome, sin márgenes y con fondos).
+  - El guion de apoyo está en guion.md, en esta misma carpeta.
+-->
+<style>
+@font-face { font-family: "Plus Jakarta Sans"; src: url("assets/fuentes/plus-jakarta-sans-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("assets/fuentes/plus-jakarta-sans-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: block; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("assets/fuentes/plus-jakarta-sans-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url("assets/fuentes/plus-jakarta-sans-latin-800-normal.woff2") format("woff2"); font-weight: 800; font-style: normal; font-display: block; }
+@font-face { font-family: "Inter"; src: url("assets/fuentes/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Inter"; src: url("assets/fuentes/inter-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: "Inter"; src: url("assets/fuentes/inter-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: block; }
+@font-face { font-family: "Inter"; src: url("assets/fuentes/inter-latin-700-normal.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fuentes/jetbrains-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fuentes/jetbrains-mono-latin-500-normal.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fuentes/jetbrains-mono-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: block; }
+
+:root {
+  --blanco: #FFFFFF;
+  --hielo: #F8FAFC;
+  --cielo: #EFF6FF;
+  --cielo-2: #DBEAFE;
+  --cielo-3: #BFDBFE;
+  --borde: #E2E8F0;
+  --borde-2: #CBD5E1;
+  --marino: #0F172A;
+  --marino-2: #1E3A8A;
+  --cobalto: #2563EB;
+  --electrico: #3B82F6;
+  --texto: #0F172A;
+  --texto-2: #334155;
+  --texto-3: #64748B;
+  --gris: #94A3B8;
+  --error: #B91C1C;
+  --error-fondo: #FEF2F2;
+  --f-titulares: "Plus Jakarta Sans", sans-serif;
+  --f-cuerpo: "Inter", sans-serif;
+  --f-mono: "JetBrains Mono", monospace;
+  --sombra: 0 1px 2px rgba(15, 23, 42, .05), 0 18px 40px -18px rgba(15, 23, 42, .18);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #E2E8F0; overflow: hidden; }
+body { font-family: var(--f-cuerpo); color: var(--texto-2); -webkit-font-smoothing: antialiased; }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* ---------- Escenario y navegación ---------- */
+.escenario {
+  position: absolute; left: 50%; top: 50%;
+  width: 1920px; height: 1080px;
+  transform-origin: center center;
+  transform: translate(-50%, -50%);
+  background: var(--blanco);
+  box-shadow: 0 30px 80px -30px rgba(15, 23, 42, .35);
+}
+.progreso { position: fixed; left: 0; top: 0; height: 4px; width: 100%; z-index: 10; }
+.progreso > span { display: block; height: 100%; width: 0; background: var(--cobalto); transition: width .25s ease; }
+
+.slide {
+  position: absolute; inset: 0;
+  display: none; flex-direction: column;
+  padding: 80px 120px 112px;
+  background: var(--blanco);
+  overflow: hidden;
+}
+.slide.activa { display: flex; animation: entrar .35s ease both; }
+@keyframes entrar { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .slide.activa { animation: none; }
+  .progreso > span { transition: none; }
+}
+
+/* ---------- Tipografía base ---------- */
+.kicker {
+  display: flex; align-items: center; gap: 16px;
+  font: 700 22px/1 var(--f-titulares); letter-spacing: .14em; text-transform: uppercase;
+  color: var(--cobalto);
+}
+.kicker::before { content: ""; width: 40px; height: 3px; border-radius: 2px; background: var(--cobalto); }
+.titulo {
+  margin: 22px 0 0; max-width: 1640px;
+  font: 800 60px/1.1 var(--f-titulares); letter-spacing: -0.02em; color: var(--marino);
+}
+.titulo em { font-style: normal; color: var(--cobalto); }
+.cuerpo { flex: 1; min-height: 0; margin-top: 56px; display: flex; }
+.mono { font-family: var(--f-mono); }
+.nw { white-space: nowrap; }
+.pie {
+  position: absolute; left: 120px; right: 120px; bottom: 42px;
+  display: flex; justify-content: space-between; align-items: center;
+  font: 500 18px/1 var(--f-cuerpo); color: var(--gris);
+}
+.pie b { color: var(--texto-3); font-weight: 600; }
+.fuente { font: 400 18px/1.4 var(--f-cuerpo); color: var(--texto-3); }
+
+/* ---------- Componentes ---------- */
+.i { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.icono {
+  width: 68px; height: 68px; border-radius: 20px; flex: none;
+  display: grid; place-items: center;
+  background: var(--cielo); color: var(--cobalto);
+}
+.icono .i { width: 34px; height: 34px; }
+.icono.grande { width: 88px; height: 88px; border-radius: 26px; }
+.icono.grande .i { width: 44px; height: 44px; }
+.icono.oscuro { background: var(--cobalto); color: var(--blanco); }
+.tarjeta { background: var(--hielo); border: 1px solid var(--borde); border-radius: 28px; padding: 36px 40px; }
+.tarjeta.blanca { background: var(--blanco); box-shadow: var(--sombra); }
+.tarjeta.cielo { background: var(--cielo); border-color: var(--cielo-2); }
+.t-tit { font: 700 32px/1.2 var(--f-titulares); color: var(--marino); margin: 0; letter-spacing: -0.01em; }
+.t-txt { font: 400 26px/1.4 var(--f-cuerpo); color: var(--texto-2); margin: 0; }
+.badge {
+  display: inline-flex; align-items: center; gap: 12px;
+  padding: 12px 22px; border-radius: 999px;
+  background: var(--cielo); color: var(--marino-2);
+  font: 600 22px/1 var(--f-cuerpo); white-space: nowrap;
+}
+.badge .i { width: 24px; height: 24px; color: var(--cobalto); }
+.badge.borde { background: var(--blanco); border: 1.5px solid var(--cielo-3); }
+.badge.oscuro { background: var(--marino); color: var(--blanco); }
+.badge.oscuro .i { color: #93C5FD; }
+.ruta {
+  display: inline-block; padding: 8px 16px; border-radius: 12px;
+  background: var(--marino); color: #BFDBFE;
+  font: 500 24px/1.2 var(--f-mono);
+}
+.flecha { flex: none; display: grid; place-items: center; color: var(--electrico); }
+.flecha svg { width: 56px; height: 24px; }
+
+/* ---------- 1 · Portada ---------- */
+.portada { padding: 0; flex-direction: row; }
+.portada::before {
+  content: ""; position: absolute; right: -260px; top: -300px;
+  width: 1100px; height: 1100px; border-radius: 50%;
+  background: radial-gradient(circle, #EFF6FF 0%, #F8FAFC 55%, rgba(255, 255, 255, 0) 70%);
+}
+.portada-texto { position: relative; width: 1040px; padding: 150px 0 0 120px; display: flex; flex-direction: column; }
+.portada-texto .badges { display: flex; gap: 14px; }
+.portada h1 {
+  margin: 44px 0 0; font: 800 96px/1.04 var(--f-titulares); letter-spacing: -0.035em; color: var(--marino);
+}
+.portada h1 em { font-style: normal; color: var(--cobalto); }
+.portada .sub { margin: 34px 0 0; font: 500 34px/1.35 var(--f-cuerpo); color: var(--texto-2); }
+.portada .equipo { margin-top: auto; padding-bottom: 84px; }
+.portada .nombres { font: 700 30px/1.3 var(--f-titulares); color: var(--marino); }
+.portada .contexto { margin-top: 12px; font: 500 22px/1.4 var(--f-cuerpo); color: var(--texto-3); }
+.portada-visual { position: relative; flex: 1; }
+.doc-ilu {
+  position: absolute; left: 40px; top: 160px; width: 380px; height: 520px;
+  background: var(--blanco); border: 1px solid var(--borde); border-radius: 22px; box-shadow: var(--sombra);
+  transform: rotate(-4deg); padding: 40px 36px; overflow: hidden;
+}
+.doc-ilu .l { height: 14px; border-radius: 7px; background: var(--borde); margin-bottom: 16px; }
+.doc-ilu .l.t { height: 22px; width: 70%; background: var(--marino-2); opacity: .85; margin-bottom: 26px; }
+.doc-ilu .l.c { background: var(--cielo-2); }
+.doc-ilu .tabla { margin-top: 28px; border: 1px solid var(--borde); border-radius: 10px; overflow: hidden; }
+.doc-ilu .tabla div { height: 34px; border-bottom: 1px solid var(--borde); }
+.doc-ilu .tabla div:first-child { background: var(--cobalto); opacity: .8; }
+.doc-ilu .escaneo {
+  position: absolute; left: 0; right: 0; top: 230px; height: 90px;
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0) 0%, rgba(59, 130, 246, .22) 50%, rgba(59, 130, 246, 0) 100%);
+  border-bottom: 3px solid var(--electrico);
+}
+.modelo-ilu {
+  position: absolute; left: 372px; top: 318px; width: 96px; height: 96px; border-radius: 50%;
+  background: var(--cobalto); color: var(--blanco); display: grid; place-items: center;
+  box-shadow: 0 0 0 14px rgba(37, 99, 235, .12), 0 0 0 30px rgba(37, 99, 235, .06);
+  z-index: 2;
+}
+.modelo-ilu .i { width: 46px; height: 46px; }
+.json-ilu {
+  position: absolute; left: 200px; top: 530px;
+  background: var(--marino); border-radius: 22px; padding: 30px 36px; box-shadow: var(--sombra);
+  font: 500 20px/1.6 var(--f-mono); color: #E2E8F0; white-space: pre;
+}
+.json-ilu .k { color: #93C5FD; }
+.json-ilu .s { color: #F8FAFC; }
+.json-ilu .n { color: #BFDBFE; }
+.json-ilu .p { color: #64748B; }
+.json-ilu .b { color: #60A5FA; font-weight: 600; }
+.sello-ilu {
+  position: absolute; left: 450px; top: 458px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 10px; padding: 12px 20px; border-radius: 999px;
+  background: var(--blanco); color: var(--marino); box-shadow: var(--sombra); border: 1px solid var(--borde);
+  font: 700 20px/1 var(--f-cuerpo); white-space: nowrap;
+}
+.sello-ilu .i { width: 26px; height: 26px; color: var(--cobalto); }
+
+/* ---------- 2 · Problema ---------- */
+.s2 { gap: 80px; align-items: stretch; }
+.doc-real { position: relative; margin: 0; width: 496px; height: 702px; flex: none; }
+.doc-real img { width: 100%; height: 100%; display: block; border-radius: 18px; box-shadow: var(--sombra); border: 1px solid var(--borde); }
+.doc-real .ruido { position: absolute; left: 20px; right: 20px; bottom: 22px; display: flex; flex-wrap: wrap; gap: 10px; }
+.doc-real .etq {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 9px 15px; border-radius: 999px; background: var(--marino); color: var(--blanco);
+  font: 600 18px/1 var(--f-cuerpo); white-space: nowrap; box-shadow: 0 8px 20px -8px rgba(15, 23, 42, .5);
+}
+.doc-real .etq::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #60A5FA; box-shadow: 0 0 0 4px rgba(96, 165, 250, .3); }
+.s2-der { flex: 1; display: flex; flex-direction: column; gap: 40px; }
+.tres { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+.tres .tarjeta { display: flex; flex-direction: column; gap: 22px; padding: 36px; }
+.pregunta {
+  flex: 1; border-radius: 28px; padding: 48px 56px;
+  background: radial-gradient(circle at 100% 100%, rgba(59, 130, 246, .38) 0, rgba(59, 130, 246, 0) 340px), var(--marino);
+  color: var(--blanco); display: flex; flex-direction: column; justify-content: center;
+}
+.pregunta .etq-p { font: 700 22px/1 var(--f-titulares); letter-spacing: .14em; text-transform: uppercase; color: #93C5FD; }
+.pregunta p { margin: 24px 0 0; font: 700 50px/1.2 var(--f-titulares); letter-spacing: -0.015em; }
+.pregunta p em { font-style: normal; color: #93C5FD; }
+
+/* ---------- 3 · Qué hace ---------- */
+.s3 { flex-direction: column; justify-content: center; gap: 84px; }
+.flujo { display: flex; align-items: flex-start; justify-content: space-between; }
+.paso { width: 200px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 22px; }
+.paso .icono { width: 112px; height: 112px; border-radius: 32px; }
+.paso .icono .i { width: 52px; height: 52px; }
+.paso .n { font: 700 30px/1.15 var(--f-titulares); color: var(--marino); }
+.flujo .flecha { margin-top: 44px; }
+.paso.clave .icono { background: var(--cobalto); color: var(--blanco); }
+.carriles { flex: none; height: 330px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 32px; }
+.carril { display: flex; align-items: center; gap: 36px; padding: 36px 44px; }
+.carril .grande { font: 800 104px/1 var(--f-titulares); color: var(--cobalto); letter-spacing: -0.04em; }
+.carril .etq-c { font: 700 20px/1 var(--f-titulares); letter-spacing: .12em; text-transform: uppercase; color: var(--cobalto); margin-bottom: 12px; }
+.carril .chips { display: flex; gap: 12px; margin-top: 18px; flex-wrap: wrap; }
+
+/* ---------- 4 · Arquitectura ---------- */
+.arq { position: relative; width: 1680px; height: 610px; }
+.arq svg.lineas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.nodo {
+  position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 10px;
+  padding: 24px 28px; border-radius: 24px; background: var(--hielo); border: 1.5px solid var(--borde);
+}
+.nodo .cab { display: flex; align-items: center; gap: 14px; }
+.nodo .cab .i { width: 30px; height: 30px; color: var(--cobalto); }
+.nodo .n { font: 700 28px/1.15 var(--f-titulares); color: var(--marino); }
+.nodo .d { font: 400 21px/1.3 var(--f-cuerpo); color: var(--texto-3); }
+.nodo .d.mono { font: 500 19px/1.3 var(--f-mono); color: var(--marino-2); }
+.nodo.clave { background: var(--cielo); border: 2.5px solid var(--cobalto); box-shadow: 0 0 0 8px rgba(37, 99, 235, .08); }
+.nodo.externo { background: var(--marino); border-color: var(--marino); }
+.nodo.externo .n { color: var(--blanco); }
+.nodo.externo .d { color: #CBD5E1; }
+.nodo.externo .d.mono { color: #93C5FD; }
+.nodo.externo .cab .i { color: #93C5FD; }
+.nodo.persona { align-items: center; text-align: center; background: var(--blanco); }
+.zona { position: absolute; font: 700 19px/1 var(--f-titulares); letter-spacing: .14em; text-transform: uppercase; color: var(--texto-3); }
+.pie-arq { display: flex; gap: 16px; margin-top: 30px; }
+
+/* ---------- 5 · Decisión 1 ---------- */
+.s5 { flex-direction: column; gap: 34px; }
+.s5-fila { flex: 1; display: grid; grid-template-columns: 450px 1fr 450px; gap: 48px; align-items: stretch; }
+.comp { display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 40px 44px; }
+.comp .etq-c { font: 700 21px/1.2 var(--f-titulares); letter-spacing: .12em; text-transform: uppercase; }
+.comp .grande { font: 800 108px/1 var(--f-titulares); letter-spacing: -0.04em; margin-top: 22px; white-space: nowrap; }
+.comp .que { font: 600 28px/1.2 var(--f-cuerpo); color: var(--marino); }
+.comp .det { font: 400 24px/1.35 var(--f-cuerpo); color: var(--texto-3); }
+.comp.antes .etq-c, .comp.antes .grande { color: var(--texto-3); }
+.comp.ahora { background: var(--cielo); border-color: var(--cielo-2); }
+.comp.ahora .etq-c, .comp.ahora .grande { color: var(--cobalto); }
+.bucle { display: flex; align-items: center; }
+.bucle-in { position: relative; width: 100%; padding-right: 150px; }
+.bucle .p {
+  height: 88px; display: flex; align-items: center; gap: 20px; padding: 0 24px;
+  background: var(--blanco); border: 1.5px solid var(--borde); border-radius: 22px; box-shadow: var(--sombra);
+  font: 600 26px/1.2 var(--f-cuerpo); color: var(--marino); white-space: nowrap;
+}
+.bucle .p .k { width: 48px; height: 48px; border-radius: 14px; background: var(--cielo); color: var(--cobalto); display: grid; place-items: center; flex: none; }
+.bucle .p .k .i { width: 26px; height: 26px; }
+.bucle .p.final { border-color: var(--cobalto); }
+.bucle .p.final .k { background: var(--cobalto); color: var(--blanco); }
+.bucle .abajo { height: 40px; display: grid; place-items: center; color: var(--electrico); }
+.bucle .abajo svg { width: 24px; height: 40px; }
+.bucle svg.vuelta { position: absolute; right: 90px; top: 0; width: 60px; height: 344px; overflow: visible; }
+.bucle .max { position: absolute; right: 0; top: 213px; }
+.banda {
+  display: flex; align-items: center; gap: 22px; padding: 26px 36px; border-radius: 22px;
+  background: var(--marino); color: var(--blanco); font: 600 28px/1.3 var(--f-cuerpo);
+}
+.banda .i { width: 36px; height: 36px; color: #93C5FD; }
+
+/* ---------- 6 · Decisión 2 ---------- */
+.s6 { gap: 48px; }
+.panel { flex: 1; display: flex; flex-direction: column; gap: 52px; padding: 44px 48px; }
+.panel .cab { display: flex; align-items: center; gap: 20px; }
+.tabla-ilu { border: 1px solid var(--borde); border-radius: 18px; overflow: hidden; background: var(--blanco); font: 500 24px/1.2 var(--f-mono); }
+.tabla-ilu .f { display: grid; grid-template-columns: 300px 1fr; border-bottom: 1px solid var(--borde); }
+.tabla-ilu .f:last-child { border-bottom: 0; }
+.tabla-ilu .f > div { padding: 24px 24px; }
+.tabla-ilu .f > div:first-child { color: var(--texto-3); border-right: 1px solid var(--borde); }
+.tabla-ilu .f > div:last-child { color: var(--marino); font-family: var(--f-cuerpo); font-weight: 500; }
+.tabla-ilu .f.cab-t > div { background: var(--hielo); font: 700 18px/1 var(--f-cuerpo); letter-spacing: .1em; text-transform: uppercase; color: var(--texto-3); }
+.tabla-ilu .f.editada > div:last-child { background: var(--cielo); box-shadow: inset 0 0 0 2.5px var(--cobalto); display: flex; justify-content: space-between; align-items: center; }
+.tabla-ilu .f.editada .i { width: 24px; height: 24px; color: var(--cobalto); }
+.secuencia { display: flex; align-items: center; gap: 14px; flex-wrap: nowrap; }
+.boton-ilu {
+  display: inline-flex; align-items: center; gap: 12px; padding: 16px 24px; border-radius: 16px;
+  background: var(--cobalto); color: var(--blanco); font: 600 24px/1 var(--f-cuerpo); white-space: nowrap;
+}
+.boton-ilu .i { width: 26px; height: 26px; }
+.nota { display: flex; align-items: center; gap: 14px; font: 500 24px/1.3 var(--f-cuerpo); color: var(--texto-2); }
+.nota .i { width: 28px; height: 28px; color: var(--cobalto); }
+.chat { display: flex; flex-direction: column; gap: 26px; }
+.burbuja { max-width: 86%; padding: 20px 28px; border-radius: 22px; font: 500 27px/1.35 var(--f-cuerpo); }
+.burbuja.yo { align-self: flex-end; background: var(--cobalto); color: var(--blanco); border-bottom-right-radius: 6px; }
+.burbuja.app { align-self: flex-start; background: var(--blanco); color: var(--marino); border: 1.5px solid var(--borde); border-bottom-left-radius: 6px; box-shadow: var(--sombra); }
+.burbuja.app b { font-weight: 700; }
+.mini-flujo { display: flex; align-items: center; gap: 14px; padding: 4px 0; }
+.mini-flujo .x { font: 600 25px/1.25 var(--f-cuerpo); color: var(--texto-2); }
+.mini-flujo .i { width: 30px; height: 30px; color: var(--electrico); }
+
+/* ---------- 7 · Perfiles ---------- */
+.s7 { gap: 70px; }
+.ocr-ilu { width: 520px; flex: none; position: relative; }
+.ocr-ilu svg { width: 100%; height: 100%; }
+.lista-pasos { flex: 1; display: flex; flex-direction: column; gap: 16px; }
+.lp { display: flex; align-items: center; gap: 26px; padding: 18px 28px; border-radius: 22px; background: var(--hielo); border: 1px solid var(--borde); }
+.lp .k { font: 600 22px/1 var(--f-mono); color: var(--electrico); width: 30px; }
+.lp .n { font: 700 28px/1.2 var(--f-titulares); color: var(--marino); }
+.lp .d { font: 400 22px/1.3 var(--f-cuerpo); color: var(--texto-3); margin-top: 4px; }
+.lp.auto { background: var(--cielo); border-color: var(--cielo-2); }
+.lp .icono { width: 60px; height: 60px; border-radius: 18px; }
+.lp .icono .i { width: 30px; height: 30px; }
+.lp.auto .icono { background: var(--cobalto); color: var(--blanco); }
+.etiquetas { display: flex; gap: 14px; margin-top: 10px; flex-wrap: wrap; }
+
+/* ---------- 8 · Demo ---------- */
+.s8 { gap: 56px; }
+.navegador { flex: 1; display: flex; flex-direction: column; border-radius: 24px; overflow: hidden; border: 1px solid var(--borde-2); box-shadow: var(--sombra); background: var(--blanco); }
+.navegador .barra { display: flex; align-items: center; gap: 22px; height: 64px; padding: 0 24px; background: var(--hielo); border-bottom: 1px solid var(--borde); }
+.navegador .puntos { display: flex; gap: 10px; }
+.navegador .puntos span { width: 16px; height: 16px; border-radius: 50%; background: var(--borde-2); }
+.navegador .url { flex: 1; height: 38px; border-radius: 10px; background: var(--blanco); border: 1px solid var(--borde); display: flex; align-items: center; gap: 10px; padding: 0 16px; font: 500 19px/1 var(--f-mono); color: var(--texto-3); }
+.navegador .url .i { width: 18px; height: 18px; }
+.navegador .lienzo {
+  flex: 1; margin: 28px; border-radius: 18px; border: 2.5px dashed var(--cielo-3);
+  background: repeating-linear-gradient(135deg, var(--hielo) 0 22px, #F1F5F9 22px 44px);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; text-align: center;
+}
+.navegador .lienzo .play { width: 128px; height: 128px; border-radius: 50%; background: var(--cobalto); color: var(--blanco); display: grid; place-items: center; box-shadow: 0 0 0 18px rgba(37, 99, 235, .12); }
+.navegador .lienzo .play .i { width: 58px; height: 58px; }
+.navegador .lienzo .a { font: 700 38px/1.2 var(--f-titulares); color: var(--marino); margin-top: 14px; }
+.navegador .lienzo .b { font: 500 24px/1.3 var(--f-cuerpo); color: var(--texto-3); }
+.guion-demo { width: 470px; flex: none; display: flex; flex-direction: column; gap: 12px; }
+.gd { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 12px; padding: 18px 22px; border-radius: 18px; background: var(--hielo); border: 1px solid var(--borde); }
+.gd .t { font: 600 20px/1 var(--f-mono); color: var(--cobalto); }
+.gd .n { font: 600 24px/1.25 var(--f-cuerpo); color: var(--marino); }
+.gd.extra { background: var(--cielo); border-color: var(--cielo-2); }
+.gd.total { background: var(--marino); border-color: var(--marino); }
+.gd.total .t { color: #93C5FD; }
+.gd.total .n { color: var(--blanco); }
+
+/* ---------- 9 · Resultados ---------- */
+.s9 { flex-direction: column; gap: 26px; }
+.medidores { flex: 1; display: flex; flex-direction: column; }
+.med { flex: 1; display: grid; grid-template-columns: 400px 1fr 250px 210px; align-items: center; gap: 36px; padding: 0 8px; border-bottom: 1px solid var(--borde); }
+.med:last-child { border-bottom: 0; }
+.med .n { font: 700 30px/1.2 var(--f-titulares); color: var(--marino); }
+.med .d { font: 400 21px/1.3 var(--f-cuerpo); color: var(--texto-3); margin-top: 6px; }
+.med svg { width: 100%; height: 56px; overflow: visible; }
+.med .v { font: 800 64px/1 var(--f-titulares); color: var(--marino); letter-spacing: -0.03em; text-align: right; white-space: nowrap; }
+.med .v small { font-size: 34px; font-weight: 700; color: var(--texto-3); }
+.med .obj { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.med .obj .lim { font: 600 21px/1 var(--f-mono); color: var(--texto-3); }
+.cumple { display: inline-flex; align-items: center; gap: 8px; font: 700 22px/1 var(--f-cuerpo); color: var(--cobalto); }
+.cumple .i { width: 26px; height: 26px; }
+.leyenda { display: flex; gap: 34px; align-items: center; font: 500 20px/1 var(--f-cuerpo); color: var(--texto-3); }
+.leyenda .sw { display: inline-block; width: 30px; height: 14px; border-radius: 4px; background: var(--cobalto); vertical-align: middle; margin-right: 10px; }
+.leyenda .tk { display: inline-block; width: 3px; height: 24px; background: var(--marino); vertical-align: middle; margin-right: 10px; }
+
+/* ---------- 10 · Calidad ---------- */
+.s10 { gap: 48px; }
+.s10-izq { width: 600px; flex: none; display: flex; flex-direction: column; gap: 24px; }
+.heroe { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 44px 48px; }
+.heroe .grande { font: 800 168px/0.95 var(--f-titulares); color: var(--cobalto); letter-spacing: -0.05em; }
+.heroe .grande small { font-size: 88px; }
+.heroe .que { font: 600 30px/1.25 var(--f-cuerpo); color: var(--marino); margin-top: 18px; }
+.mini-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.mini-kpis .tarjeta { padding: 28px 32px; }
+.mini-kpis .num { font: 800 54px/1 var(--f-titulares); color: var(--marino); letter-spacing: -0.03em; }
+.mini-kpis .que { font: 500 22px/1.3 var(--f-cuerpo); color: var(--texto-3); margin-top: 10px; }
+.errores { flex: 1; display: flex; flex-direction: column; gap: 22px; }
+.err { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 26px 32px; }
+.err .cab { display: flex; align-items: center; gap: 16px; }
+.err .cab .t-tit { font-size: 28px; }
+.err .cab .doc { margin-left: auto; font: 500 19px/1 var(--f-mono); color: var(--texto-3); }
+.err .cab .icono { width: 48px; height: 48px; border-radius: 14px; }
+.err .cab .icono .i { width: 26px; height: 26px; }
+.err img { display: block; height: 58px; width: auto; max-width: 100%; border-radius: 10px; border: 1px solid var(--borde); }
+.cambio { display: flex; align-items: center; gap: 16px; font: 600 28px/1 var(--f-mono); }
+.cambio .mal { color: var(--error); background: var(--error-fondo); padding: 8px 16px; border-radius: 10px; text-decoration: line-through; text-decoration-thickness: 3px; }
+.cambio .bien { color: var(--marino-2); background: var(--cielo); padding: 8px 16px; border-radius: 10px; }
+.cambio .fl { width: 44px; height: 20px; color: var(--gris); }
+.cambio .que { font: 500 22px/1.2 var(--f-cuerpo); color: var(--texto-3); }
+.chips-lista { display: flex; gap: 12px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 12px; background: var(--hielo); border: 1.5px solid var(--borde); font: 500 23px/1 var(--f-cuerpo); color: var(--marino); }
+.chip.falta { background: var(--error-fondo); border-color: #FECACA; color: var(--error); text-decoration: line-through; text-decoration-thickness: 2px; }
+.chip.falta .i { width: 22px; height: 22px; }
+
+/* ---------- 11 · Limitaciones ---------- */
+.s11 { flex-direction: column; gap: 28px; }
+.bento { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 24px; }
+.bento .tarjeta { display: flex; align-items: center; gap: 34px; padding: 30px 48px; }
+.bento .t-tit { font-size: 38px; }
+.bento .t-txt { margin-top: 10px; font-size: 28px; }
+.siguiente { display: flex; align-items: center; gap: 26px; padding: 28px 40px; border-radius: 24px; background: var(--marino); color: var(--blanco); }
+.siguiente .etq-s { font: 700 22px/1 var(--f-titulares); letter-spacing: .14em; text-transform: uppercase; color: #93C5FD; white-space: nowrap; }
+.siguiente .txt { font: 600 30px/1.3 var(--f-cuerpo); }
+.siguiente .i { width: 38px; height: 38px; color: #93C5FD; }
+
+/* ---------- 12 · Conclusión ---------- */
+.s12 { gap: 32px; align-items: center; }
+.concl { flex: 1; height: 560px; display: flex; flex-direction: column; justify-content: center; gap: 26px; padding: 48px 46px; }
+.concl .grande { font: 800 104px/1 var(--f-titulares); color: var(--cobalto); letter-spacing: -0.04em; }
+.concl .t-tit { font-size: 38px; line-height: 1.15; }
+.concl .t-txt { font-size: 27px; color: var(--texto-3); }
+.concl.destacada { background: var(--marino); border-color: var(--marino); }
+.concl.destacada .grande { color: #93C5FD; }
+.concl.destacada .t-tit { color: var(--blanco); }
+.concl.destacada .t-txt { color: #CBD5E1; }
+
+/* ---------- 13 · Gracias ---------- */
+.gracias { align-items: center; justify-content: center; text-align: center; }
+.gracias::before {
+  content: ""; position: absolute; left: 50%; top: 46%; width: 1300px; height: 1300px; transform: translate(-50%, -50%);
+  border-radius: 50%; background: radial-gradient(circle, #EFF6FF 0%, rgba(239, 246, 255, 0) 62%);
+}
+.gracias > *:not(.pie) { position: relative; }
+.gracias h2 { margin: 0; font: 800 150px/1 var(--f-titulares); letter-spacing: -0.045em; color: var(--marino); }
+.gracias .preg { margin-top: 26px; display: inline-flex; align-items: center; gap: 18px; font: 700 48px/1 var(--f-titulares); color: var(--cobalto); }
+.gracias .preg .i { width: 52px; height: 52px; }
+.gracias .nombres { margin-top: 80px; font: 700 32px/1.3 var(--f-titulares); color: var(--marino); }
+.gracias .tutores { margin-top: 16px; font: 500 23px/1.5 var(--f-cuerpo); color: var(--texto-3); }
+
+/* ---------- Anexos ---------- */
+.anexo .kicker { color: var(--texto-3); }
+.anexo .kicker::before { background: var(--texto-3); }
+.video-marco { flex: 1; position: relative; border-radius: 24px; overflow: hidden; background: var(--marino); display: flex; align-items: center; justify-content: center; }
+.video-marco video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
+.video-marco .hueco { display: flex; flex-direction: column; align-items: center; gap: 24px; text-align: center; color: #CBD5E1; }
+.video-marco .hueco .play { width: 132px; height: 132px; border-radius: 50%; border: 3px solid #93C5FD; color: #93C5FD; display: grid; place-items: center; }
+.video-marco .hueco .play .i { width: 60px; height: 60px; }
+.video-marco .hueco .a { font: 700 38px/1.2 var(--f-titulares); color: var(--blanco); }
+.video-marco .hueco .b { font: 500 24px/1.4 var(--f-cuerpo); }
+.video-marco .barra-v { position: absolute; left: 40px; right: 40px; bottom: 34px; height: 8px; border-radius: 4px; background: rgba(148, 163, 184, .35); }
+.video-marco .barra-v::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 4px; background: #93C5FD; }
+.rejilla-6 { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 24px; }
+.rejilla-6 .tarjeta { display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 34px 40px; }
+.rejilla-6 .num { font: 800 66px/1 var(--f-titulares); color: var(--cobalto); letter-spacing: -0.03em; }
+.rejilla-6 .num.mono { font: 600 40px/1.1 var(--f-mono); }
+.rejilla-6 .que { font: 500 25px/1.3 var(--f-cuerpo); color: var(--texto-2); }
+.grafico { flex: 1; display: flex; flex-direction: column; gap: 24px; }
+.grafico svg { width: 100%; height: 470px; overflow: visible; }
+.coste { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: center; }
+.formula { min-height: 420px; display: flex; flex-direction: column; justify-content: center; gap: 22px; padding: 44px 48px; }
+.formula .linea { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; font: 500 28px/1.2 var(--f-mono); color: var(--marino); }
+.formula .linea span:first-child { font-family: var(--f-cuerpo); font-weight: 500; color: var(--texto-2); }
+.formula .total { border-top: 2px solid var(--borde-2); padding-top: 22px; }
+.formula .total span:last-child { font-weight: 700; color: var(--cobalto); font-size: 34px; }
+.fallos { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 24px; }
+.fallo { display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 30px 40px; }
+.fallo .icono { margin-bottom: 8px; }
+.fallo .cod { font: 600 24px/1 var(--f-mono); color: var(--cobalto); }
+.fallo .n { font: 600 30px/1.25 var(--f-cuerpo); color: var(--marino); }
+
+/* ---------- Impresión / PDF: una diapositiva por página ---------- */
+@page { size: 1920px 1080px; margin: 0; }
+@media print {
+  html, body { width: 1920px; height: auto; overflow: visible; background: var(--blanco); }
+  .progreso { display: none; }
+  .escenario { position: static; transform: none !important; box-shadow: none; width: 1920px; height: auto; }
+  .slide { position: relative; display: flex !important; width: 1920px; height: 1080px; animation: none !important; break-after: page; page-break-after: always; }
+  .slide:last-of-type { break-after: auto; page-break-after: auto; }
+}
+</style>
+</head>
+<body>
+<div class="progreso"><span></span></div>
+
+<!-- iconos:inicio -->
+<svg class="sprite" aria-hidden="true"><!-- Iconos de Lucide (licencia ISC, assets/LICENCIA-iconos-lucide.txt) -->
+<symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></symbol>
+<symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" /> <path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" /></symbol>
+<symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="m16 9-5.5 5.5L8 12" /></symbol>
+<symbol id="i-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /> <path d="M12 17h.01" /></symbol>
+<symbol id="i-circle-play" viewBox="0 0 24 24"><path d="M9 9.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997A1 1 0 0 1 9 14.996z" /> <circle cx="12" cy="12" r="10" /></symbol>
+<symbol id="i-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="m15 9-6 6" /> <path d="m9 9 6 6" /></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9" /></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6" /> <path d="m8 6-6 6 6 6" /></symbol>
+<symbol id="i-coins" viewBox="0 0 24 24"><path d="M13.744 17.736a6 6 0 1 1-7.48-7.48" /> <path d="M15 6h1v4" /> <path d="m6.134 14.768.866-.5 2 3.464" /> <circle cx="16" cy="8" r="6" /></symbol>
+<symbol id="i-container" viewBox="0 0 24 24"><path d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.72 1.72 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.72 1.72 0 0 0 1.7 0l10.3-6c.5-.3.9-1 .9-1.5Z" /> <path d="M10 21.9V14L2.1 9.1" /> <path d="m10 14 11.9-6.9" /> <path d="M14 19.8v-8.1" /> <path d="M18 17.5V9.4" /></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" /></symbol>
+<symbol id="i-file-spreadsheet" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M8 13h2" /> <path d="M14 13h2" /> <path d="M8 17h2" /> <path d="M14 17h2" /></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4" /> <path d="M3.34 19a10 10 0 1 1 17.32 0" /></symbol>
+<symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14" /> <path d="M5 2h14" /> <path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22" /> <path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" /></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+<symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8" /> <path d="M13 12h8" /> <path d="M13 19h8" /> <path d="m3 17 2 2 4-4" /> <path d="m3 7 2 2 4-4" /></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol>
+<symbol id="i-message-square-text" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /> <path d="M7 11h10" /> <path d="M7 15h6" /> <path d="M7 7h8" /></symbol>
+<symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2" /> <line x1="8" x2="16" y1="21" y2="21" /> <line x1="12" x2="12" y1="17" y2="21" /></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></symbol>
+<symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" /></symbol>
+<symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><path d="M9 5h8.5a1 1 0 0 1 0 7h-11a1 1 0 0 0 0 7H15" /> <circle cx="18" cy="19" r="3" /> <circle cx="6" cy="5" r="3" /></symbol>
+<symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2" /> <path d="M17 3h2a2 2 0 0 1 2 2v2" /> <path d="M21 17v2a2 2 0 0 1-2 2h-2" /> <path d="M7 21H5a2 2 0 0 1-2-2v-2" /></symbol>
+<symbol id="i-scan-text" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2" /> <path d="M17 3h2a2 2 0 0 1 2 2v2" /> <path d="M21 17v2a2 2 0 0 1-2 2h-2" /> <path d="M7 21H5a2 2 0 0 1-2-2v-2" /> <path d="M7 8h8" /> <path d="M7 12h10" /> <path d="M7 16h6" /></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol>
+<symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /> <path d="m9 12 2 2 4-4" /></symbol>
+<symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></symbol>
+<symbol id="i-tags" viewBox="0 0 24 24"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z" /> <path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193" /> <circle cx="10.5" cy="6.5" r=".5" fill="currentColor" /></symbol>
+<symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol>
+<symbol id="i-user-check" viewBox="0 0 24 24"><path d="m16 11 2 2 4-4" /> <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <circle cx="9" cy="7" r="4" /></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></symbol>
+<symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72" /> <path d="m14 7 3 3" /> <path d="M5 6v4" /> <path d="M19 14v4" /> <path d="M10 2v2" /> <path d="M7 8H3" /> <path d="M21 16h-4" /> <path d="M11 3H9" /></symbol>
+<symbol id="i-workflow" viewBox="0 0 24 24"><rect width="8" height="8" x="3" y="3" rx="2" /> <path d="M7 11v4a2 2 0 0 0 2 2h4" /> <rect width="8" height="8" x="13" y="13" rx="2" /></symbol>
+</svg>
+<!-- iconos:fin -->
+
+<svg class="sprite" aria-hidden="true">
+  <defs>
+    <marker id="punta" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9" fill="none" stroke="#3B82F6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+</svg>
+
+<main class="escenario">
+
+<!-- ======================= 1 · PORTADA ======================= -->
+<section class="slide portada activa" data-titulo="Portada" data-tiempo="0:15">
+  <div class="portada-texto">
+    <div class="badges"><span class="badge">CU-11</span><span class="badge borde">Caso propuesto por SDG Group</span></div>
+    <h1>Del documento escaneado al <em>dato validado</em></h1>
+    <p class="sub">Sistema de procesamiento documental mediante IA</p>
+    <div class="equipo">
+      <div class="nombres">Héctor Barro · Alejandro Barros · Rodrigo Boquete</div>
+      <div class="contexto">Proyecto Integrador de IA II · Grado en IA · USC · 11 de diciembre de 2026</div>
+    </div>
+  </div>
+  <div class="portada-visual" data-sin-contar>
+    <div class="doc-ilu">
+      <div class="l t"></div>
+      <div class="l" style="width:62%"></div>
+      <div class="l" style="width:48%"></div>
+      <div class="l c" style="width:80%; margin-top:30px"></div>
+      <div class="l c" style="width:66%"></div>
+      <div class="tabla"><div></div><div></div><div></div><div></div></div>
+      <div class="l" style="width:40%; margin-top:30px"></div>
+      <div class="l" style="width:54%"></div>
+      <div class="escaneo"></div>
+    </div>
+    <div class="modelo-ilu"><svg class="i"><use href="#i-sparkles"/></svg></div>
+    <div class="sello-ilu"><svg class="i"><use href="#i-user-check"/></svg>Validado por una persona</div>
+<div class="json-ilu"><span class="p">{</span>
+  <span class="k">"document_type"</span><span class="p">:</span> <span class="s">"bill"</span><span class="p">,</span>
+  <span class="k">"validated_by_human"</span><span class="p">:</span> <span class="b">true</span><span class="p">,</span>
+  <span class="k">"entities"</span><span class="p">: {</span>
+    <span class="k">"patient"</span><span class="p">: {</span><span class="k">"name"</span><span class="p">:</span> <span class="s">"Neha Gupta"</span><span class="p">},</span>
+    <span class="k">"financials"</span><span class="p">: {</span><span class="k">"total_charges"</span><span class="p">:</span> <span class="n">796.0</span><span class="p">}</span>
+  <span class="p">}</span>
+<span class="p">}</span></div>
+  </div>
+</section>
+
+<!-- ======================= 2 · PROBLEMA ======================= -->
+<section class="slide" data-titulo="Problema" data-tiempo="0:50">
+  <div class="kicker">Motivación</div>
+  <h2 class="titulo">Copiar datos a mano <em>no escala</em></h2>
+  <div class="cuerpo s2">
+    <figure class="doc-real">
+      <img src="assets/imagenes/factura-100072.jpg" alt="Factura médica del dataset, con marca de agua, brillos y sombras">
+      <div class="ruido"><span class="etq">Marca de agua</span><span class="etq">Brillos</span><span class="etq">Sombras</span></div>
+    </figure>
+    <div class="s2-der">
+      <div class="tres">
+        <div class="tarjeta">
+          <div class="icono"><svg class="i"><use href="#i-hourglass"/></svg></div>
+          <div><p class="t-tit">Lento</p><p class="t-txt">dato a dato</p></div>
+        </div>
+        <div class="tarjeta">
+          <div class="icono"><svg class="i"><use href="#i-coins"/></svg></div>
+          <div><p class="t-tit">Caro</p><p class="t-txt">horas de personal</p></div>
+        </div>
+        <div class="tarjeta">
+          <div class="icono"><svg class="i"><use href="#i-triangle-alert"/></svg></div>
+          <div><p class="t-tit">Con errores</p><p class="t-txt">un dígito lo cambia todo</p></div>
+        </div>
+      </div>
+      <div class="pregunta">
+        <div class="etq-p">Nuestra pregunta</div>
+        <p>¿Hasta dónde llega un modelo general <em>sin entrenarlo</em>, y cuánto trabajo ahorra a la persona?</p>
+      </div>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>02 / 13</span></div>
+</section>
+
+<!-- ======================= 3 · QUÉ HACE ======================= -->
+<section class="slide" data-titulo="Qué hace" data-tiempo="0:40">
+  <div class="kicker">Qué hace</div>
+  <h2 class="titulo">Del documento al <em>dato revisado</em>, en una sola aplicación</h2>
+  <div class="cuerpo s3">
+    <div class="flujo">
+      <div class="paso"><div class="icono"><svg class="i"><use href="#i-upload"/></svg></div><div class="n">Cargar</div></div>
+      <div class="flecha"><svg viewBox="0 0 56 24"><path d="M2 12 H50" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M42 4 L51 12 L42 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="paso"><div class="icono"><svg class="i"><use href="#i-tags"/></svg></div><div class="n">Clasificar</div></div>
+      <div class="flecha"><svg viewBox="0 0 56 24"><path d="M2 12 H50" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M42 4 L51 12 L42 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="paso clave"><div class="icono"><svg class="i"><use href="#i-braces"/></svg></div><div class="n">Extraer</div></div>
+      <div class="flecha"><svg viewBox="0 0 56 24"><path d="M2 12 H50" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M42 4 L51 12 L42 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="paso clave"><div class="icono"><svg class="i"><use href="#i-user-check"/></svg></div><div class="n">Revisar</div></div>
+      <div class="flecha"><svg viewBox="0 0 56 24"><path d="M2 12 H50" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M42 4 L51 12 L42 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="paso"><div class="icono"><svg class="i"><use href="#i-message-square-text"/></svg></div><div class="n">Preguntar</div></div>
+      <div class="flecha"><svg viewBox="0 0 56 24"><path d="M2 12 H50" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M42 4 L51 12 L42 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="paso"><div class="icono"><svg class="i"><use href="#i-file-spreadsheet"/></svg></div><div class="n">Exportar</div></div>
+    </div>
+    <div class="carriles">
+      <div class="tarjeta cielo carril">
+        <div class="grande">1000</div>
+        <div>
+          <div class="etq-c">Caso medido</div>
+          <p class="t-tit">Imágenes médicas con ruido</p>
+          <div class="chips"><span class="badge borde">500 facturas</span><span class="badge borde">500 informes de alta</span></div>
+        </div>
+      </div>
+      <div class="tarjeta carril">
+        <div class="icono grande"><svg class="i"><use href="#i-scan-text"/></svg></div>
+        <div>
+          <div class="etq-c">Otros documentos</div>
+          <p class="t-tit">Perfiles con OCR local</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>03 / 13</span></div>
+</section>
+
+<!-- ======================= 4 · ARQUITECTURA ======================= -->
+<section class="slide" data-titulo="Arquitectura" data-tiempo="0:45">
+  <div class="kicker">Solución</div>
+  <h2 class="titulo">Una sola pieza <em>habla con el modelo</em></h2>
+  <div class="cuerpo" style="flex-direction:column; margin-top:44px">
+    <div class="arq">
+      <svg class="lineas" viewBox="0 0 1680 610" aria-hidden="true">
+        <!-- zona de nuestro código -->
+        <rect x="250" y="66" width="1160" height="518" rx="30" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+        <!-- flujo principal -->
+        <path d="M196 250 H262" stroke="#3B82F6" stroke-width="3" fill="none" marker-end="url(#punta)"/>
+        <path d="M596 250 H662" stroke="#3B82F6" stroke-width="3" fill="none" marker-end="url(#punta)"/>
+        <path d="M1016 250 H1082" stroke="#3B82F6" stroke-width="3" fill="none" marker-end="url(#punta)"/>
+        <path d="M1396 250 H1462" stroke="#2563EB" stroke-width="4" fill="none" marker-end="url(#punta)"/>
+        <!-- app a OCR y evaluación a lógica -->
+        <path d="M430 330 V448" stroke="#3B82F6" stroke-width="3" fill="none" marker-end="url(#punta)"/>
+        <path d="M840 452 V338" stroke="#3B82F6" stroke-width="3" fill="none" marker-end="url(#punta)"/>
+      </svg>
+      <div class="zona" style="left:290px; top:94px">Nuestro código</div>
+
+      <div class="nodo persona" style="left:0; top:170px; width:196px; height:160px">
+        <div class="icono"><svg class="i"><use href="#i-users"/></svg></div>
+        <div class="n" style="font-size:24px">Persona</div>
+      </div>
+      <div class="nodo" style="left:270px; top:170px; width:326px; height:160px; background:#fff">
+        <div class="cab"><svg class="i"><use href="#i-monitor"/></svg><span class="n">App Streamlit</span></div>
+        <div class="d">solo presentación</div>
+      </div>
+      <div class="nodo" style="left:670px; top:170px; width:346px; height:160px; background:#fff">
+        <div class="cab"><svg class="i"><use href="#i-workflow"/></svg><span class="n">Lógica en <span class="mono">src/</span></span></div>
+        <div class="d">tubería, chat y exportación</div>
+      </div>
+      <div class="nodo clave" style="left:1090px; top:170px; width:306px; height:160px">
+        <div class="cab"><svg class="i"><use href="#i-shield-check"/></svg><span class="n mono" style="font-size:27px">cliente.py</span></div>
+        <div class="d" style="color:#1E3A8A">valida y pide corregir</div>
+      </div>
+      <div class="nodo externo" style="left:1470px; top:170px; width:210px; height:160px">
+        <div class="cab"><svg class="i"><use href="#i-cloud"/></svg><span class="n">Groq</span></div>
+        <div class="d mono">qwen3.8-27b</div>
+      </div>
+      <div class="nodo" style="left:270px; top:456px; width:326px; height:112px; background:#fff">
+        <div class="cab"><svg class="i"><use href="#i-scan-text"/></svg><span class="n" style="font-size:25px">RapidOCR local</span></div>
+        <div class="d">texto y cajas</div>
+      </div>
+      <div class="nodo" style="left:670px; top:456px; width:346px; height:112px; background:#fff">
+        <div class="cab"><svg class="i"><use href="#i-gauge"/></svg><span class="n" style="font-size:25px">Evaluación</span></div>
+        <div class="d">misma tubería</div>
+      </div>
+    </div>
+    <div class="pie-arq">
+      <span class="badge"><svg class="i"><use href="#i-lock"/></svg>Configuración por variables de entorno</span>
+      <span class="badge"><svg class="i"><use href="#i-container"/></svg>Arranca con Docker</span>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>04 / 13</span></div>
+</section>
+
+<!-- ======================= 5 · DECISIÓN 1 ======================= -->
+<section class="slide" data-titulo="Decisión 1" data-tiempo="0:50">
+  <div class="kicker">Decisión 1</div>
+  <h2 class="titulo">El esquema <em>lo validamos nosotros</em></h2>
+  <div class="cuerpo s5">
+    <div class="s5-fila">
+      <div class="tarjeta comp antes">
+        <div class="etq-c">Antes: validaba Groq</div>
+        <div class="grande">46&nbsp;%</div>
+        <div class="que">JSON válidos</div>
+        <div class="det">rechazó 11 de 22</div>
+      </div>
+      <div class="bucle">
+        <div class="bucle-in">
+          <div class="p"><span class="k"><svg class="i"><use href="#i-braces"/></svg></span>Pedir JSON</div>
+          <div class="abajo"><svg viewBox="0 0 24 40"><path d="M12 2 V34" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M5 27 L12 35 L19 27" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="p"><span class="k"><svg class="i"><use href="#i-list-checks"/></svg></span>Validar el esquema</div>
+          <div class="abajo"><svg viewBox="0 0 24 40"><path d="M12 2 V34" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M5 27 L12 35 L19 27" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="p final"><span class="k"><svg class="i"><use href="#i-refresh-cw"/></svg></span>Si falla, el modelo corrige</div>
+          <svg class="vuelta" viewBox="0 0 60 344" aria-hidden="true">
+            <path d="M2 300 C 56 300, 56 172, 6 172" fill="none" stroke="#3B82F6" stroke-width="3" marker-end="url(#punta)"/>
+          </svg>
+          <span class="badge oscuro max">máx. 3</span>
+        </div>
+      </div>
+      <div class="tarjeta comp ahora">
+        <div class="etq-c">Ahora: lo validamos</div>
+        <div class="grande">95,8&nbsp;%</div>
+        <div class="que">JSON válidos</div>
+        <div class="det">solo falló la cuota</div>
+      </div>
+    </div>
+    <div class="banda"><svg class="i"><use href="#i-shield-check"/></svg>El código nunca repara el JSON.</div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>05 / 13</span></div>
+</section>
+
+<!-- ======================= 6 · DECISIÓN 2 ======================= -->
+<section class="slide" data-titulo="Decisión 2" data-tiempo="0:45">
+  <div class="kicker">Decisión 2</div>
+  <h2 class="titulo">La persona tiene la última palabra y <em>el chat no inventa</em></h2>
+  <div class="cuerpo s6">
+    <div class="tarjeta panel">
+      <div class="cab"><div class="icono"><svg class="i"><use href="#i-pencil"/></svg></div><p class="t-tit">Revisar y validar</p></div>
+      <div class="tabla-ilu" data-sin-contar>
+        <div class="f cab-t"><div>campo</div><div>valor</div></div>
+        <div class="f"><div>patient.name</div><div>Neha Gupta</div></div>
+        <div class="f editada"><div>hospital.address</div><div>Ida Scudder Road… <svg class="i"><use href="#i-pencil"/></svg></div></div>
+        <div class="f"><div>total_charges</div><div>796.0</div></div>
+      </div>
+      <div class="secuencia">
+        <span class="boton-ilu"><svg class="i"><use href="#i-circle-check"/></svg>Marcar como validado</span>
+        <div class="flecha"><svg viewBox="0 0 56 24"><path d="M2 12 H50" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M42 4 L51 12 L42 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <span class="nota"><svg class="i"><use href="#i-download"/></svg>Se exporta solo lo validado</span>
+      </div>
+    </div>
+    <div class="tarjeta panel">
+      <div class="cab"><div class="icono"><svg class="i"><use href="#i-message-square-text"/></svg></div><p class="t-tit">Preguntar</p></div>
+      <div class="chat">
+        <div class="burbuja yo">¿De cuánto es la factura?</div>
+        <div class="mini-flujo"><svg class="i"><use href="#i-route"/></svg><span class="x">El modelo elige la ruta</span><span class="ruta">financials.total_charges</span></div>
+        <div class="mini-flujo"><svg class="i"><use href="#i-code"/></svg><span class="x">Python lee el valor</span></div>
+        <div class="burbuja app" data-sin-contar>Total de cargos: <b>796.0</b></div>
+      </div>
+      <span class="nota"><svg class="i"><use href="#i-eye"/></svg>Avisa si se corrigió</span>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>06 / 13</span></div>
+</section>
+
+<!-- ======================= 7 · PERFILES ======================= -->
+<section class="slide" data-titulo="Perfiles" data-tiempo="0:35">
+  <div class="kicker">Decisión 3</div>
+  <h2 class="titulo">No solo facturas: <em>perfiles</em> para otros documentos</h2>
+  <div class="cuerpo s7">
+    <div class="ocr-ilu" data-sin-contar>
+      <svg viewBox="0 0 520 700" aria-hidden="true">
+        <rect x="20" y="10" width="480" height="680" rx="26" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
+        <rect x="60" y="56" width="250" height="22" rx="8" fill="#1E3A8A" opacity=".85"/>
+        <rect x="60" y="100" width="180" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="124" width="220" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="240" width="400" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="270" width="400" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="300" width="400" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="330" width="400" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="360" width="400" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="430" width="160" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="320" y="430" width="140" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="560" width="300" height="12" rx="6" fill="#E2E8F0"/>
+        <rect x="60" y="584" width="240" height="12" rx="6" fill="#E2E8F0"/>
+        <!-- cajas OCR -->
+        <rect x="50" y="46" width="270" height="42" rx="6" fill="none" stroke="#3B82F6" stroke-width="2.5"/>
+        <rect x="50" y="92" width="240" height="52" rx="6" fill="none" stroke="#3B82F6" stroke-width="2.5"/>
+        <rect x="50" y="232" width="420" height="28" rx="6" fill="#EFF6FF" fill-opacity=".6" stroke="#2563EB" stroke-width="3"/>
+        <rect x="50" y="262" width="420" height="28" rx="6" fill="none" stroke="#3B82F6" stroke-width="2.5"/>
+        <rect x="50" y="292" width="420" height="28" rx="6" fill="none" stroke="#3B82F6" stroke-width="2.5"/>
+        <rect x="310" y="420" width="160" height="32" rx="6" fill="#EFF6FF" fill-opacity=".6" stroke="#2563EB" stroke-width="3"/>
+        <rect x="50" y="550" width="320" height="56" rx="6" fill="none" stroke="#3B82F6" stroke-width="2.5"/>
+        <g font-family="JetBrains Mono, monospace" font-size="15" font-weight="600" fill="#FFFFFF">
+          <rect x="326" y="55" width="66" height="26" rx="7" fill="#2563EB"/><text x="335" y="73">p1-b1</text>
+          <rect x="402" y="203" width="66" height="26" rx="7" fill="#2563EB"/><text x="411" y="221">p1-b7</text>
+          <rect x="386" y="388" width="76" height="26" rx="7" fill="#2563EB"/><text x="395" y="406">p1-b12</text>
+        </g>
+        <rect x="20" y="10" width="480" height="680" rx="26" fill="none" stroke="#CBD5E1" stroke-width="2"/>
+      </svg>
+    </div>
+    <div class="lista-pasos">
+      <div class="lp"><div class="icono"><svg class="i"><use href="#i-scan-text"/></svg></div><div><div class="n">OCR local</div><div class="d">también en PDF</div></div></div>
+      <div class="lp"><div class="icono"><svg class="i"><use href="#i-wand-sparkles"/></svg></div><div><div class="n">El modelo propone los campos</div></div></div>
+      <div class="lp"><div class="icono"><svg class="i"><use href="#i-pencil"/></svg></div><div><div class="n">La persona edita el perfil</div></div></div>
+      <div class="lp"><div class="icono"><svg class="i"><use href="#i-scan"/></svg></div><div><div class="n">Extracción con evidencias</div><div class="d">cada dato señala su caja</div></div></div>
+      <div class="lp auto"><div class="icono"><svg class="i"><use href="#i-sparkles"/></svg></div><div><div class="n">Detección automática del perfil</div></div></div>
+      <div class="etiquetas">
+        <span class="badge"><svg class="i"><use href="#i-puzzle"/></svg>Petición de SDG: código modular</span>
+        <span class="badge borde"><svg class="i"><use href="#i-circle-help"/></svg>Aún sin medir</span>
+      </div>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>07 / 13</span></div>
+</section>
+
+<!-- ======================= 8 · DEMO ======================= -->
+<section class="slide" data-titulo="Demo" data-tiempo="2:20">
+  <div class="kicker">Demo</div>
+  <h2 class="titulo">Una factura del dataset, <em>de principio a fin</em></h2>
+  <div class="cuerpo s8">
+    <div class="navegador">
+      <div class="barra" data-sin-contar>
+        <div class="puntos"><span></span><span></span><span></span></div>
+        <div class="url"><svg class="i"><use href="#i-lock"/></svg>localhost:8501</div>
+      </div>
+      <div class="lienzo">
+        <div class="play"><svg class="i"><use href="#i-circle-play"/></svg></div>
+        <div class="a">Demo en directo</div>
+        <div class="b">Si falla, vídeo de respaldo</div>
+      </div>
+    </div>
+    <div class="guion-demo">
+      <div class="gd"><span class="t">0:00</span><span class="n">Procesar la factura</span></div>
+      <div class="gd"><span class="t">0:20</span><span class="n">Corregir un dato</span></div>
+      <div class="gd"><span class="t">0:45</span><span class="n">Validar</span></div>
+      <div class="gd"><span class="t">1:00</span><span class="n">Preguntar al chat</span></div>
+      <div class="gd"><span class="t">1:30</span><span class="n">Exportar a Excel</span></div>
+      <div class="gd extra"><span class="t">1:50</span><span class="n">Otro documento con perfil</span></div>
+      <div class="gd total"><span class="t">2:20</span><span class="n">Fin</span></div>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>08 / 13</span></div>
+</section>
+
+<!-- ======================= 9 · RESULTADOS ======================= -->
+<section class="slide" data-titulo="Resultados" data-tiempo="0:50">
+  <div class="kicker">Resultados</div>
+  <h2 class="titulo">Cumple los <em>cuatro objetivos</em> de calidad</h2>
+  <div class="cuerpo s9" style="margin-top:36px">
+    <div class="medidores">
+      <div class="med">
+        <div><div class="n">Clasificación</div><div class="d">tipo correcto</div></div>
+        <svg viewBox="0 0 700 56" preserveAspectRatio="none" role="img"><title>Clasificación: 95,8 %; objetivo: mínimo 95 %</title>
+          <rect x="0" y="16" width="700" height="24" rx="6" fill="#DBEAFE"/>
+          <rect x="0" y="16" width="670.6" height="24" rx="6" fill="#2563EB"/>
+          <rect x="663" y="4" width="3" height="48" fill="#0F172A"/>
+        </svg>
+        <div class="v">95,8<small>&nbsp;%</small></div>
+        <div class="obj"><span class="lim">mín. 95 %</span><span class="cumple"><svg class="i"><use href="#i-circle-check"/></svg>cumple</span></div>
+      </div>
+      <div class="med">
+        <div><div class="n">JSON válidos</div><div class="d">cumplen el esquema</div></div>
+        <svg viewBox="0 0 700 56" preserveAspectRatio="none" role="img"><title>JSON válidos: 95,8 %; objetivo: mínimo 90 %</title>
+          <rect x="0" y="16" width="700" height="24" rx="6" fill="#DBEAFE"/>
+          <rect x="0" y="16" width="670.6" height="24" rx="6" fill="#2563EB"/>
+          <rect x="628.5" y="4" width="3" height="48" fill="#0F172A"/>
+        </svg>
+        <div class="v">95,8<small>&nbsp;%</small></div>
+        <div class="obj"><span class="lim">mín. 90 %</span><span class="cumple"><svg class="i"><use href="#i-circle-check"/></svg>cumple</span></div>
+      </div>
+      <div class="med">
+        <div><div class="n">Latencia p95</div><div class="d">por imagen</div></div>
+        <svg viewBox="0 0 700 56" preserveAspectRatio="none" role="img"><title>Latencia p95: 2,78 s; objetivo: máximo 10 s (escala de 0 a 12 s)</title>
+          <rect x="0" y="16" width="700" height="24" rx="6" fill="#DBEAFE"/>
+          <rect x="0" y="16" width="162.2" height="24" rx="6" fill="#2563EB"/>
+          <rect x="582" y="4" width="3" height="48" fill="#0F172A"/>
+        </svg>
+        <div class="v">2,78<small>&nbsp;s</small></div>
+        <div class="obj"><span class="lim">máx. 10 s</span><span class="cumple"><svg class="i"><use href="#i-circle-check"/></svg>cumple</span></div>
+      </div>
+      <div class="med">
+        <div><div class="n">Coste</div><div class="d">1000 imágenes</div></div>
+        <svg viewBox="0 0 700 56" preserveAspectRatio="none" role="img"><title>Coste estimado: 4,66 USD; objetivo: máximo 10 USD (escala de 0 a 12 USD)</title>
+          <rect x="0" y="16" width="700" height="24" rx="6" fill="#DBEAFE"/>
+          <rect x="0" y="16" width="271.8" height="24" rx="6" fill="#2563EB"/>
+          <rect x="582" y="4" width="3" height="48" fill="#0F172A"/>
+        </svg>
+        <div class="v">4,66<small>&nbsp;USD</small></div>
+        <div class="obj"><span class="lim">máx. 10 USD</span><span class="cumple"><svg class="i"><use href="#i-circle-check"/></svg>cumple</span></div>
+      </div>
+    </div>
+    <div class="leyenda" data-sin-contar>
+      <span><span class="sw"></span>medido</span>
+      <span><span class="tk"></span>objetivo</span>
+      <span class="fuente">Medición del 26-11-2026 · 24 documentos (12 facturas y 12 informes, semilla 42) · prompts 1.2 · misma tubería que la app</span>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>09 / 13</span></div>
+</section>
+
+<!-- ======================= 10 · CALIDAD ======================= -->
+<section class="slide" data-titulo="Calidad" data-tiempo="0:35">
+  <div class="kicker">Análisis</div>
+  <h2 class="titulo">Los 3 fallos son <em>de lectura</em></h2>
+  <div class="cuerpo s10">
+    <div class="s10-izq">
+      <div class="tarjeta cielo heroe">
+        <div class="grande">98,8<small>&nbsp;%</small></div>
+        <div class="que">252 de 255 campos correctos</div>
+      </div>
+      <div class="mini-kpis">
+        <div class="tarjeta"><div class="num">20 / 23</div><div class="que">documentos perfectos</div></div>
+        <div class="tarjeta"><div class="num">0</div><div class="que">campos ausentes</div></div>
+      </div>
+    </div>
+    <div class="errores">
+      <div class="tarjeta blanca err">
+        <div class="cab"><div class="icono"><svg class="i"><use href="#i-search"/></svg></div><p class="t-tit">Una letra</p><span class="doc">factura 100072</span></div>
+        <img src="assets/imagenes/recorte-100072-direccion.jpg" alt="Recorte de la factura 100072: Ida Scudder Road, Vellore, Tamil Nadu 632004">
+        <div class="cambio"><span class="mal">Ila</span><svg class="fl" viewBox="0 0 44 20" aria-hidden="true"><path d="M2 10 H38 M31 3 L39 10 L31 17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="bien">Ida</span></div>
+      </div>
+      <div class="tarjeta blanca err">
+        <div class="cab"><div class="icono"><svg class="i"><use href="#i-search"/></svg></div><p class="t-tit">Un dígito</p><span class="doc">factura 100347</span></div>
+        <img src="assets/imagenes/recorte-100347-cpt.jpg" alt="Recorte de la factura 100347: 05/22/2026, CPT 0260, IV Therapy">
+        <div class="cambio"><span class="mal">0360</span><svg class="fl" viewBox="0 0 44 20" aria-hidden="true"><path d="M2 10 H38 M31 3 L39 10 L31 17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="bien">0260</span></div>
+      </div>
+      <div class="tarjeta blanca err">
+        <div class="cab"><div class="icono"><svg class="i"><use href="#i-search"/></svg></div><p class="t-tit">Lista incompleta</p><span class="doc">informe 200017</span></div>
+        <div class="chips-lista">
+          <span class="chip">Office Visit</span>
+          <span class="chip falta"><svg class="i"><use href="#i-circle-x"/></svg>CMP</span>
+          <span class="chip">Room and Board</span>
+          <span class="chip">IV Therapy</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>10 / 13</span></div>
+</section>
+
+<!-- ======================= 11 · LIMITACIONES ======================= -->
+<section class="slide" data-titulo="Limitaciones" data-tiempo="0:30">
+  <div class="kicker">Limitaciones</div>
+  <h2 class="titulo">Lo que <em>todavía no sabemos</em></h2>
+  <div class="cuerpo s11">
+    <div class="bento">
+      <div class="tarjeta"><div class="icono grande"><svg class="i"><use href="#i-hourglass"/></svg></div><div><p class="t-tit">Muestra pequeña</p><p class="t-txt">24 documentos por la cuota</p></div></div>
+      <div class="tarjeta"><div class="icono grande"><svg class="i"><use href="#i-user-check"/></svg></div><div><p class="t-tit">1 de cada 8 con algún error</p><p class="t-txt">revisa siempre una persona</p></div></div>
+      <div class="tarjeta"><div class="icono grande"><svg class="i"><use href="#i-cloud"/></svg></div><div><p class="t-tit">API externa en <i>preview</i></p><p class="t-txt">los datos salen del equipo</p></div></div>
+      <div class="tarjeta"><div class="icono grande"><svg class="i"><use href="#i-scan-text"/></svg></div><div><p class="t-tit">Perfiles sin medir</p></div></div>
+    </div>
+    <div class="siguiente"><svg class="i"><use href="#i-arrow-right"/></svg><span class="etq-s">Siguiente paso</span><span class="txt">Medir más días y medir los perfiles</span></div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>11 / 13</span></div>
+</section>
+
+<!-- ======================= 12 · CONCLUSIÓN ======================= -->
+<section class="slide" data-titulo="Conclusión" data-tiempo="0:20">
+  <div class="kicker">Conclusión</div>
+  <h2 class="titulo">Un modelo general, <em>fiable por diseño</em></h2>
+  <div class="cuerpo s12">
+    <div class="tarjeta concl destacada">
+      <div class="grande">98,8&nbsp;%</div>
+      <p class="t-tit">de campos correctos</p>
+      <p class="t-txt">sin entrenar ningún modelo</p>
+    </div>
+    <div class="tarjeta concl">
+      <div class="icono grande"><svg class="i"><use href="#i-shield-check"/></svg></div>
+      <p class="t-tit">Fiable por diseño</p>
+      <p class="t-txt">esquema validado, chat que no inventa y una persona que valida</p>
+    </div>
+    <div class="tarjeta concl">
+      <div class="icono grande"><svg class="i"><use href="#i-layers"/></svg></div>
+      <p class="t-tit">Usable y reutilizable</p>
+      <p class="t-txt">de la imagen al Excel, y perfiles para otros documentos</p>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>12 / 13</span></div>
+</section>
+
+<!-- ======================= 13 · GRACIAS ======================= -->
+<section class="slide gracias" data-titulo="Gracias">
+  <h2>Gracias</h2>
+  <div class="preg"><svg class="i"><use href="#i-circle-help"/></svg>¿Preguntas?</div>
+  <div class="nombres">Héctor Barro · Alejandro Barros · Rodrigo Boquete</div>
+  <div class="tutores">Tutores: Adriano Pezzi, Esteban Fabello y Pablo Hervada (SDG Group) · Ismael Rodríguez (USC)</div>
+</section>
+
+<!-- ======================= ANEXOS (fuera del tiempo) ======================= -->
+<section class="slide anexo" id="video-respaldo" data-titulo="Anexo · Vídeo de la demo">
+  <div class="kicker">Respaldo</div>
+  <h2 class="titulo">Demo en vídeo</h2>
+  <div class="cuerpo" style="flex-direction:column; margin-top:40px">
+    <div class="video-marco">
+      <video id="video-demo" data-src="assets/video/demo.mp4" controls preload="metadata" hidden></video>
+      <div class="hueco" id="hueco-video">
+        <div class="play"><svg class="i"><use href="#i-circle-play"/></svg></div>
+        <div class="a">Vídeo de respaldo de la demo</div>
+        <div class="b">Solo si falla la demo en directo. Enviado también por el Campus Virtual.</div>
+      </div>
+      <div class="barra-v" data-sin-contar></div>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>Anexo A0</span></div>
+</section>
+
+<section class="slide anexo" data-titulo="Anexo · Cómo hemos trabajado">
+  <div class="kicker">Anexo</div>
+  <h2 class="titulo">Cómo hemos trabajado</h2>
+  <div class="cuerpo">
+    <div class="rejilla-6">
+      <div class="tarjeta"><div class="num">396</div><div class="que">pruebas automáticas, sin red ni cuota</div></div>
+      <div class="tarjeta"><div class="num">7</div><div class="que">ADRs: decisiones con sus alternativas</div></div>
+      <div class="tarjeta"><div class="num">5</div><div class="que">specs con criterios de aceptación, todas hechas</div></div>
+      <div class="tarjeta"><div class="num mono">ruff</div><div class="que">linter y formato, siempre en verde</div></div>
+      <div class="tarjeta"><div class="num mono">docker</div><div class="que">arranca con un comando</div></div>
+      <div class="tarjeta"><div class="num mono">AGENTS.md</div><div class="que">reglas para los asistentes de IA</div></div>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>Anexo A1</span></div>
+</section>
+
+<section class="slide anexo" data-titulo="Anexo · Evolución de los JSON válidos">
+  <div class="kicker">Anexo</div>
+  <h2 class="titulo">JSON válidos en las tres mediciones</h2>
+  <div class="cuerpo grafico">
+    <svg viewBox="0 0 1680 470" role="img" aria-label="JSON válidos: 54 % el 11-11, 46 % el 19-11 y 95,8 % el 26-11; objetivo 90 %">
+      <!-- eje y rejilla -->
+      <line x1="560" y1="20" x2="560" y2="420" stroke="#E2E8F0" stroke-width="1"/>
+      <line x1="1560" y1="20" x2="1560" y2="420" stroke="#E2E8F0" stroke-width="1"/>
+      <line x1="1060" y1="20" x2="1060" y2="420" stroke="#E2E8F0" stroke-width="1"/>
+      <g font-family="JetBrains Mono, monospace" font-size="19" fill="#64748B" text-anchor="middle">
+        <text x="560" y="452">0 %</text><text x="1060" y="452">50 %</text><text x="1560" y="452">100 %</text>
+      </g>
+      <!-- objetivo 90 % -->
+      <line x1="1460" y1="20" x2="1460" y2="420" stroke="#0F172A" stroke-width="2"/>
+      <text x="1460" y="12" font-family="Inter, sans-serif" font-size="20" font-weight="600" fill="#0F172A" text-anchor="middle">objetivo 90 %</text>
+      <!-- barras -->
+      <g font-family="Inter, sans-serif">
+        <text x="0" y="78" font-size="27" font-weight="700" fill="#0F172A">11-11 · prompts 1.0</text>
+        <text x="0" y="108" font-size="20" fill="#64748B">26 documentos llegaron al modelo</text>
+        <path d="M560 66 H1094 a4 4 0 0 1 4 4 V86 a4 4 0 0 1 -4 4 H560 Z" fill="#94A3B8"/>
+        <text x="1112" y="88" font-size="26" font-weight="700" fill="#334155">54 %</text>
+
+        <text x="0" y="218" font-size="27" font-weight="700" fill="#0F172A">19-11 · json_schema estricto</text>
+        <text x="0" y="248" font-size="20" fill="#64748B">24 documentos; Groq rechazó 13 respuestas</text>
+        <path d="M560 206 H1014 a4 4 0 0 1 4 4 V226 a4 4 0 0 1 -4 4 H560 Z" fill="#94A3B8"/>
+        <text x="1032" y="228" font-size="26" font-weight="700" fill="#334155">46 %</text>
+
+        <text x="0" y="358" font-size="27" font-weight="700" fill="#0F172A">26-11 · validación en el cliente</text>
+        <text x="0" y="388" font-size="20" fill="#64748B">24 documentos, prompts 1.2</text>
+        <path d="M560 346 H1514 a4 4 0 0 1 4 4 V366 a4 4 0 0 1 -4 4 H560 Z" fill="#2563EB"/>
+        <text x="1532" y="368" font-size="26" font-weight="700" fill="#0F172A">95,8 %</text>
+      </g>
+    </svg>
+    <p class="fuente">No son del todo comparables: cambian la muestra, los esquemas y los prompts. Fuente: README, «Tecnologías».</p>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>Anexo A2</span></div>
+</section>
+
+<section class="slide anexo" data-titulo="Anexo · Coste">
+  <div class="kicker">Anexo</div>
+  <h2 class="titulo">Cómo sale el coste de 4,66 USD</h2>
+  <div class="cuerpo coste">
+    <div class="tarjeta formula">
+      <div class="linea"><span>Entrada: 99 714 tokens</span><span>× 0,80 USD/M</span></div>
+      <div class="linea"><span>Salida: 7 996 tokens</span><span>× 4,00 USD/M</span></div>
+      <div class="linea total"><span>Muestra de 24 documentos</span><span>0,112 USD</span></div>
+    </div>
+    <div class="tarjeta cielo formula">
+      <div class="linea"><span>Por documento</span><span>0,112 / 24</span></div>
+      <div class="linea total"><span>1000 imágenes</span><span>4,66 USD</span></div>
+      <p class="t-txt" style="font-size:24px; color:#475569">Cota inferior: falta la llamada rechazada por la cuota.</p>
+    </div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>Anexo A3</span></div>
+</section>
+
+<section class="slide anexo" data-titulo="Anexo · Errores">
+  <div class="kicker">Anexo</div>
+  <h2 class="titulo">Si algo falla, la app <em>lo explica</em></h2>
+  <div class="cuerpo" style="flex-direction:column; gap:30px">
+    <div class="fallos">
+      <div class="tarjeta fallo"><div class="icono"><svg class="i"><use href="#i-hourglass"/></svg></div><span class="cod">cuota</span><span class="n">Cuota agotada</span></div>
+      <div class="tarjeta fallo"><div class="icono"><svg class="i"><use href="#i-lock"/></svg></div><span class="cod">clave-invalida</span><span class="n">Clave no válida</span></div>
+      <div class="tarjeta fallo"><div class="icono"><svg class="i"><use href="#i-circle-help"/></svg></div><span class="cod">modelo-inexistente</span><span class="n">El modelo no existe</span></div>
+      <div class="tarjeta fallo"><div class="icono"><svg class="i"><use href="#i-cloud"/></svg></div><span class="cod">groq-caido</span><span class="n">Groq no responde</span></div>
+      <div class="tarjeta fallo"><div class="icono"><svg class="i"><use href="#i-braces"/></svg></div><span class="cod">json-invalido</span><span class="n">JSON inválido tras 3 intentos</span></div>
+      <div class="tarjeta fallo"><div class="icono"><svg class="i"><use href="#i-scan-text"/></svg></div><span class="cod">ocr</span><span class="n">El OCR no puede leer</span></div>
+    </div>
+    <div class="banda"><svg class="i"><use href="#i-circle-play"/></svg>20 fallos simulados sin gastar cuota: <span class="mono" style="color:#BFDBFE">DEMO_ERRORES=1</span> y <span class="mono" style="color:#BFDBFE">?fallo=&lt;nombre&gt;</span></div>
+  </div>
+  <div class="pie"><span><b>CU-11</b> · Sistema de procesamiento documental mediante IA</span><span>Anexo A4</span></div>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const escenario = document.querySelector(".escenario");
+  const diapositivas = Array.from(document.querySelectorAll(".slide"));
+  const barra = document.querySelector(".progreso > span");
+  const ultimaPrincipal = diapositivas.findIndex((d) => d.classList.contains("gracias"));
+  const respaldo = diapositivas.findIndex((d) => d.id === "video-respaldo");
+  const video = document.getElementById("video-demo");
+  let actual = 0;
+  let antesDelVideo = null;
+
+  function escalar() {
+    const k = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    escenario.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+
+  function mostrar(i) {
+    actual = Math.max(0, Math.min(diapositivas.length - 1, i));
+    diapositivas.forEach((d, k) => d.classList.toggle("activa", k === actual));
+    barra.style.width = `${((actual + 1) / diapositivas.length) * 100}%`;
+    history.replaceState(null, "", `#${actual + 1}`);
+    // El vídeo de respaldo se carga solo al llegar a su diapositiva.
+    if (actual === respaldo && !video.getAttribute("src")) video.src = video.dataset.src;
+  }
+
+  function pantallaCompleta() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); mostrar(actual + 1); }
+    else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); mostrar(actual - 1); }
+    else if (e.key === "Home") mostrar(0);
+    else if (e.key === "End") mostrar(ultimaPrincipal);
+    else if (e.key === "f" || e.key === "F") pantallaCompleta();
+    else if (e.key === "v" || e.key === "V") {
+      if (actual === respaldo && antesDelVideo !== null) { mostrar(antesDelVideo); antesDelVideo = null; }
+      else { antesDelVideo = actual; mostrar(respaldo); }
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("video, a, button")) return;
+    if (e.clientX < window.innerWidth * 0.25) mostrar(actual - 1);
+    else mostrar(actual + 1);
+  });
+
+  video.addEventListener("loadedmetadata", () => {
+    video.hidden = false;
+    document.getElementById("hueco-video").hidden = true;
+  });
+
+  window.addEventListener("resize", escalar);
+  window.addEventListener("hashchange", () => {
+    const n = parseInt(location.hash.slice(1), 10);
+    if (Number.isFinite(n)) mostrar(n - 1);
+  });
+  escalar();
+  const inicial = parseInt(location.hash.slice(1), 10);
+  mostrar(Number.isFinite(inicial) ? inicial - 1 : 0);
+  window.presentacion = { mostrar, total: diapositivas.length };
+})();
+</script>
+</body>
+</html>
