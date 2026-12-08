@@ -3,7 +3,7 @@
 > Proyecto Integrador de IA II · Grado en Inteligencia Artificial · USC · Curso 2026/27
 > Caso de uso CU-11, propuesto por SDG Group
 
-> **Estado (27-11-2026):** además del flujo de evaluación médica, la app permite subir imágenes o PDF, proponer perfiles desde OCR, editarlos y guardarlos localmente, extraer datos con ese perfil, revisarlos, consultarlos y exportarlos. Están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas. La app muestra el tipo, la validación y las entidades en tablas editables, deja marcar el resultado como validado por una persona y responde preguntas sobre el documento con el último JSON validado, avisando de los datos que una persona ha corregido, y exporta el resultado corregido a JSON, CSV y Excel. El modelo es `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON. La medición del 26-11-2026, con la versión 1.2 de los prompts (`PROMPT_VERSION`) y 24 documentos, cumple los cuatro objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación, JSON válidos, latencia y coste. Las cifras están en «Tecnologías». La versión actual de los prompts es la 1.3, que añade los prompts para perfiles genéricos y aún no se ha evaluado.
+> **Estado (08-12-2026):** además del flujo de evaluación médica, la app permite subir imágenes o PDF, proponer perfiles desde OCR, editarlos y guardarlos localmente, extraer datos con ese perfil, revisarlos, consultarlos y exportarlos. Están hechos la ingesta del dataset, los prompts, el cliente de Groq, la validación y la tubería de un documento, con sus pruebas. La app muestra el tipo, la validación y las entidades en tablas editables, deja marcar el resultado como validado por una persona y responde preguntas sobre el documento con el último JSON validado, avisando de los datos que una persona ha corregido, y exporta el resultado corregido a JSON, CSV y Excel. El modelo es `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON. La evaluación ampliada (03-12-2026 a 08-12-2026), con la versión 1.3 de los prompts (`PROMPT_VERSION`) y 300 documentos repartidos en 15 lotes, cumple los cuatro objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación, JSON válidos, latencia y coste. Las cifras están en «Tecnologías», y la app las muestra en la pestaña «Reporte de métricas».
 
 ## Qué es
 
@@ -82,7 +82,20 @@ La verdad de referencia original incluye campos que no aparecen en las imágenes
 - RapidOCR para OCR local y `pypdfium2` para renderizar PDF página a página.
 - API de Groq para el modelo multimodal ([ADR](decisions/modelo-via-api-groq.md)). Modelo: `qwen/qwen3.8-27b`, el único de Groq que acepta imágenes y salida en modo JSON, así que no hay otro entre el que elegir. Es un modelo en *preview* y puede retirarse sin aviso; por eso se lee de `GROQ_MODEL`.
 
-  **Qué se ha medido.** Cuatro ejecuciones de `script/evaluar_metricas.py`, todas con `temperature=0`. La que vale es la última; las otras se conservan como historia de cómo se llegó a la versión 1.2. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s y coste ≤ 10 USD las 1000 imágenes.
+  **Resultado de la evaluación ampliada (08-12-2026).** Es la medición que vale. Los tres integrantes evaluaron 15 lotes disjuntos de 20 documentos entre el 03-12-2026 y el 08-12-2026: 300 documentos (150 facturas y 150 informes de alta), con `qwen/qwen3.8-27b`, `PROMPT_VERSION` 1.3 y `temperature=0` (ver [Evaluación ampliada](#evaluación-ampliada-entre-los-tres-integrantes)). Las cifras son las que imprime `script/agregar_evaluacion.py` sobre `resultados/evaluacion_agregada.csv`, y las que muestra la app. El modelo **cumple los cuatro objetivos de calidad**:
+
+  | Objetivo | Umbral | Medido |
+  |---|---|---|
+  | Acierto en clasificación | ≥ 95 % | 300 / 300 (100 %) |
+  | JSON válidos | ≥ 90 % | 300 / 300 (100 %) |
+  | Latencia p95 por imagen | ≤ 10 s | 6,35 s (media 3,40 s) |
+  | Coste de las 1000 imágenes | ≤ 10 USD | 4,82 USD (1,44 USD la muestra: 1 302 834 tokens de entrada y 100 567 de salida) |
+
+  Ningún documento acabó con fallo de API: los dos que la cuota cortó en los lotes 5 y 6 se repitieron el 08-12-2026. Frente a la verdad de referencia son correctos 3243 de 3300 campos (98,3 %): 9 ausentes y 48 incorrectos. 247 de los 300 documentos tienen todos sus campos bien (82,3 %). Los errores se concentran en los informes de alta: 1302 / 1350 campos correctos y 105 / 150 documentos completos, frente a 1941 / 1950 campos y 142 / 150 documentos en las facturas. Por eso la revisión humana de la app sigue siendo necesaria, sobre todo en los informes de alta.
+
+  El tiempo medio por documento del agregado (45,1 s) no es la latencia del modelo: incluye las esperas de los reintentos por el límite de uso de Groq.
+
+  **Mediciones anteriores.** Cuatro ejecuciones de `script/evaluar_metricas.py` con 24 a 40 documentos, todas con `temperature=0`, que se conservan como historia de cómo se llegó a la versión 1.2. No entran en el agregado: son de versiones anteriores de los prompts. Objetivos de calidad de [`specs/evaluacion-metricas.md`](specs/evaluacion-metricas.md): clasificación ≥ 95 %, JSON válidos ≥ 90 %, latencia p95 ≤ 10 s y coste ≤ 10 USD las 1000 imágenes.
 
   | Fecha | `PROMPT_VERSION` | Muestra | Llegaron al modelo | Clasificación | JSON válidos | Latencia por imagen | Qué la cortó o la invalida |
   |---|---|---|---|---|---|---|---|
@@ -91,7 +104,7 @@ La verdad de referencia original incluye campos que no aparecen en las imágenes
   | 19-11-2026, 18:25 | **1.2** | 24 (12 + 12) | **8, todas facturas** | 8 / 8 | 7 / 8 | media 2,92 s (7 imágenes) | La cuota (429) cortó la prueba: 16 documentos, entre ellos los 12 informes de alta, no llegaron al modelo, y la extracción de la octava factura tampoco. |
   | **26-11-2026, 19:01** | **1.2** | 24 (12 + 12) | 23 | **23 / 24 (95,8 %)** | **23 / 24 (95,8 %)** | media 2,39 s, p95 2,78 s (23 imágenes) | Nada la invalida. Un informe de alta no llegó al modelo: la clasificación recibió un 429 por el límite diario de tokens, ya casi gastado antes de la ejecución. Cuenta como fallo en la clasificación y en los JSON válidos. |
 
-  **Resultado (26-11-2026).** Con `qwen/qwen3.8-27b` y `PROMPT_VERSION` 1.2 (la versión 1.3, con los prompts para perfiles genéricos, aún no se ha evaluado), el modelo **cumple los cuatro objetivos de calidad**:
+  **Resultado de la medición del 26-11-2026.** Con `qwen/qwen3.8-27b` y `PROMPT_VERSION` 1.2, el modelo ya cumplía los cuatro objetivos de calidad, aunque con solo 24 documentos:
 
   | Objetivo | Umbral | Medido |
   |---|---|---|
@@ -163,7 +176,7 @@ En orden de ejecución; cada una depende de las anteriores.
 | [`edicion-exportacion.md`](specs/edicion-exportacion.md) | Editar y validar los resultados, y exportarlos a JSON, CSV y Excel | 4 | Hecha |
 | [`evaluacion-metricas.md`](specs/evaluacion-metricas.md) | Repetir la prueba del modelo con los esquemas revisados y comprobar si cumple los objetivos de calidad, reducir la prueba y la evaluación a 24 documentos por la cuota y mostrar el último reporte en la app | 2 → 5 | Hecha |
 | [`consulta-documento.md`](specs/consulta-documento.md) | Responder las preguntas con el último JSON validado y avisar de los datos corregidos por una persona | 4 | Hecha |
-| [`evaluacion-ampliada.md`](specs/evaluacion-ampliada.md) | Repartir la evaluación en lotes de 20 documentos entre los tres integrantes, subir cada lote al repositorio, juntarlos y mostrar el agregado en la app | 6 | En curso |
+| [`evaluacion-ampliada.md`](specs/evaluacion-ampliada.md) | Repartir la evaluación en lotes de 20 documentos entre los tres integrantes, subir cada lote al repositorio, juntarlos y mostrar el agregado en la app | 6 | Hecha |
 
 La consulta al documento y los campos adicionales se hicieron en la semana 4 sin spec. Su comportamiento base está descrito en [`ARCHITECTURE.md`](ARCHITECTURE.md) (componente Integraciones y flujo 3, «Preguntar sobre el documento») y en el [ADR de consulta por rutas JSON](decisions/consulta-por-rutas-json.md); `consulta-documento.md` solo cubre lo que se añade sobre ellos.
 
@@ -386,6 +399,7 @@ La cuota diaria de Groq da para unos 24 documentos por clave, y en la práctica 
 | 2 | lote 4 | lote 5 | lote 6 |
 | 3 | lote 7 | lote 8 | lote 9 |
 | 4 | lote 10 | lote 11 | lote 12 |
+| 5 | lote 13 | lote 14 | lote 15 |
 
 El «día» es el día de la campaña, no del calendario: quien se salte uno hace el siguiente que le toque, y los lotes no se pisan. Cada día, desde la raíz del repositorio y con la cuota sin gastar (es decir, sin haber usado antes la app con esa clave):
 

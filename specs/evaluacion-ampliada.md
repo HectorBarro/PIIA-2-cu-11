@@ -1,6 +1,6 @@
 ---
 description: Reparte la evaluación del modelo en lotes disjuntos de 20 documentos que cada integrante ejecuta con su clave de Groq durante varios días, sube cada lote al repositorio, los junta en un CSV agregado y muestra ese agregado en la pestaña «Reporte de métricas».
-state: En curso
+state: Hecha
 ---
 
 # Spec — Evaluación ampliada entre los tres integrantes

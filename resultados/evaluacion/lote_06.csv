@@ -18,4 +18,4 @@ lote,integrante,fecha,modelo,prompt_version,documento,tipo_real,tipo_predicho,cl
 6,3,2026-12-04,qwen/qwen3.8-27b,1.3,med_doc_discharge_summary_200265_noisy.jpg,discharge_summary,discharge_summary,True,True,9,9,0,0,True,,,49.625,2.066,4.288,4302,255,4
 6,3,2026-12-04,qwen/qwen3.8-27b,1.3,med_doc_discharge_summary_200193_noisy.jpg,discharge_summary,discharge_summary,True,True,9,9,0,0,True,,,54.079,5.912,3.987,4302,314,4
 6,3,2026-12-04,qwen/qwen3.8-27b,1.3,med_doc_discharge_summary_200351_noisy.jpg,discharge_summary,discharge_summary,True,True,9,9,0,0,True,,,51.855,6.153,2.929,4302,277,4
-6,3,2026-12-04,qwen/qwen3.8-27b,1.3,med_doc_discharge_summary_200299_noisy.jpg,discharge_summary,,,,,,,,,classification,cuota,1.521,,,0,0,1
+6,3,2026-12-08,qwen/qwen3.8-27b,1.3,med_doc_discharge_summary_200299_noisy.jpg,discharge_summary,discharge_summary,True,True,9,9,0,0,True,,,3.599,2.129,1.467,4302,255,2
